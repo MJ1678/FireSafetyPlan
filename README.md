@@ -149,3 +149,7 @@ Serial/วันหมดอายุ + แจ้งเตือนใกล้�
 - **Login background image** — Admin → Settings → General → "พื้นหลังหน้าล็อกอิน". Pick a JPG/PNG/WebP; it is downscaled in the browser (long side ≤ 1920 px) and stored in the app's Drive folder (`loginbg`). The dark-filter strength (0–80 %) is saved with "บันทึกตั้งค่า". The image is public by design (shown before sign-in) through the single public function `api_loginBg()`, which takes no parameters and returns only the configured image. It is cached in the device's `localStorage` (`fp_loginbg`) for instant paint and refreshed from the server.
 - **Light/dark mode on the login page** — the small ☀/☾ icon switch in the login card's footer row is remembered per device (`localStorage` with a cookie fallback, key `fp_theme`), survives logout and reload, and is independent between devices. The default is dark until a device chooses.
 - **GitHub Pages embed** — `docs/index.html` also remembers the theme (it receives a `postMessage` from the app) and passes it back as `?theme=` on the next load, so the choice survives browsers that block storage inside the iframe. A device's own saved choice always wins over `?theme=`.
+
+## Export without a date
+
+The export dialog has a checkbox **"ใส่วันที่ในไฟล์ที่ส่งออก"** (on by default, remembered per device in `localStorage` key `fp_exportdate`). Turn it off to omit the date from the printed header of PNG/PDF pages (floor pages and the summary page) and from export file names (PNG, PDF, CSV). The JSON backup file keeps its timestamp.
