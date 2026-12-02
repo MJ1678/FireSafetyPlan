@@ -248,13 +248,26 @@ FP.modeSwitch = function (cls, after) {
 
 FP.logout = function (force) {
   function go() {
+    if (FP.AUTH.loggingOut) return;
+    FP.AUTH.loggingOut = true;
+    try { FP.stopPolling(); } catch (e) { }
     FP.clearStoredToken(); FP.AUTH.token = '';
-    var done = function () {
-      var url = (window.APP_URL || '').split('?')[0];
-      try { if (url) { window.open(url, '_top'); return; } } catch (e) { }
-      location.reload();
-    };
-    (FP.idb && FP.idb.clear ? FP.idb.clear() : Promise.resolve()).then(done, done);
+    // ข้อความทันที — ไม่ปล่อยให้หน้าดูเหมือนค้าง
+    try { document.body.appendChild(h('div', { class: 'logout-busy', role: 'status' }, h('div', { class: 'spin' }), h('div', { text: 'กำลังออกจากระบบ…' }))); } catch (e) { }
+    var finished = false;
+    function finish() {
+      if (finished) return; finished = true;
+      FP.clearStoredToken();
+      // โหลดหน้าใหม่ในเฟรมเดิม (ใช้ได้ทั้งลิงก์ตรงและหน้า GitHub Pages ที่ฝังแอป); ถ้าไม่ขยับภายใน 2 วินาที ลองวิธีสำรอง
+      try { location.reload(); } catch (e) { }
+      setTimeout(function () {
+        var url = (window.APP_URL || '').split('?')[0];
+        try { if (url) { window.top.location.href = url; return; } } catch (e) { }
+        try { if (url) window.open(url, '_top'); } catch (e) { }
+      }, 2000);
+    }
+    setTimeout(finish, 1200);   // ล้างแคชภาพช้า/ค้าง (IndexedDB) ต้องไม่ขวางการออกจากระบบ
+    try { (FP.idb && FP.idb.clear ? FP.idb.clear() : Promise.resolve()).then(finish, finish); } catch (e) { finish(); }
   }
   if (force || !FP.hasPending()) return go();
   FP.confirmDialog('ยังมีการแก้ไขที่ยังไม่ถูกบันทึก ออกจากระบบเลยหรือไม่?', { okLabel: 'ออกจากระบบ' }).then(function (ok) { if (ok) go(); });
@@ -331,7 +344,7 @@ function paneGeneral(pane, m) {
   var bgState = h('div', { class: 'muted small', id: 'bgState' });
   var bgFile = h('input', { type: 'file', id: 'bgFile', accept: 'image/jpeg,image/png,image/webp', hidden: true });
   var bgPick = h('button', { type: 'button', class: 'btn', id: 'bgPick' }, ico('plus'), hasBg ? 'เปลี่ยนภาพ…' : 'เลือกภาพ…');
-  var bgDel = h('button', { type: 'button', class: 'btn danger', id: 'bgDel', hidden: !hasBg }, 'ลบภาพ');
+  var bgDel = h('button', { type: 'button', class: 'btn danger', id: 'bgDel', hidden: !hasBg }, ico('trash'), 'ลบภาพ (กลับใช้พื้นหลังเดิม)');
   var dimVal = h('b', { id: 'bgDimVal' });
   f.loginBgDim = h('input', { type: 'range', id: 'bgDim', min: 0, max: 80, step: 5 });
   f.loginBgDim.value = cfg.loginBgDim === undefined || cfg.loginBgDim === '' ? 45 : cfg.loginBgDim;

@@ -144,12 +144,13 @@ function loadStoredToken() {
   } catch (e) { return ''; }
 }
 function saveToken(token, exp, remember) {
+  if (AUTH.loggingOut) return;   // กำลังออกจากระบบ: ห้ามเขียนโทเค็นกลับ (เช่น ping ที่ตอบมาทีหลัง)
   AUTH.token = token; AUTH.remember = !!remember;
   var v = JSON.stringify({ token: token, exp: exp || 0, remember: !!remember });
   clearStoredToken();
   try { (remember ? localStorage : sessionStorage).setItem('fp_auth', v); } catch (e) { }
 }
-function clearStoredToken() { try { sessionStorage.removeItem('fp_auth'); localStorage.removeItem('fp_auth'); } catch (e) { } }
+function clearStoredToken() { try { sessionStorage.removeItem('fp_auth'); } catch (e) { } try { localStorage.removeItem('fp_auth'); } catch (e) { } }
 
 function apiError(e, silent) {
   var msg = String((e && e.message) || e || '').replace(/^Error:\s*/, '');
@@ -1185,6 +1186,7 @@ function pollOnce(force) {
   }).catch(function () { return false; });
 }
 var pollTimer = null;
+function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
 function startPolling() {
   clearInterval(pollTimer);
   var sec = parseInt(S.cfg.refreshSeconds, 10);
@@ -1355,7 +1357,7 @@ function startSession() {
 Object.assign(FP, {
   $: $, $$: $$, h: h, ico: ico, esc: esc, clamp: clamp, clone: clone, uid: uid, debounce: debounce, nextFrame: nextFrame, sleep: sleep,
   ICON_PATHS: ICON_PATHS, on: on, emit: emit, toast: toast, api: api, canEdit: canEdit, isAdmin: isAdmin, isRealAdmin: isRealAdmin, isViewing: isViewing, isShare: isShare, perm: perm,
-  AUTH: AUTH, apiLogin: apiLogin, saveToken: saveToken, clearStoredToken: clearStoredToken, applyRoleClasses: applyRoleClasses, snapStep: snapStep, hexRgba: hexRgba, frameColor: frameColor, frameHidden: frameHidden,
+  AUTH: AUTH, stopPolling: stopPolling, apiLogin: apiLogin, saveToken: saveToken, clearStoredToken: clearStoredToken, applyRoleClasses: applyRoleClasses, snapStep: snapStep, hexRgba: hexRgba, frameColor: frameColor, frameHidden: frameHidden,
   curFloor: curFloor, typeById: typeById, catById: catById, markersOf: markersOf, typeSize: typeSize, iconOf: iconOf,
   ICONS: ICONS, registerIcon: registerIcon, setFloor: setFloor, stepFloor: stepFloor, visibleFloors: visibleFloors,
   commit: commit, undo: undo, redo: redo, patchMarkers: patchMarkers, deleteSelected: deleteSelected, duplicateSelected: duplicateSelected,
