@@ -606,4 +606,10 @@ button.is-busy::before{content:"";display:inline-block;flex:none;width:14px;heig
 .le-in{width:100%;min-width:200px;height:30px}
 .le-tools{padding:8px;border:1px dashed var(--line);border-radius:8px;background:var(--panel2)}
 .le-tools input[type=text]{flex:1 1 180px;min-width:140px}
+/* ---------- จอสัมผัส (iPhone/Android, รวมเปิดจากไอคอนหน้าจอโฮม) ----------
+ * ช่องกรอก < 16px ทำให้ iOS ซูมหน้าเข้าตอนแตะ (เช่นช่องล็อกอิน) แล้วค้างซูม/เลื่อนหน้าจนแถบบนหาย กรอบล้น */
+@media (pointer:coarse){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select,textarea{font-size:16px!important}
+}
+html{touch-action:manipulation}
 </style>

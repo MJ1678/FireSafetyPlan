@@ -344,3 +344,23 @@ var inited = false;
 FP.initMobile = function () { if (inited) return; inited = true; init(); };
 })();
 </script>
+<script>
+/* กันหน้าค้างซูม/เลื่อนบนมือถือ (iOS/Android) โดยเฉพาะตอนเปิดจากไอคอนหน้าจอโฮม:
+ *  • iOS ในโหมดแอปไม่ยอมรับ maximum-scale → ห้ามท่าทางซูมของหน้า (แปลนใช้ pointer events ซูมเองจึงไม่กระทบ)
+ *  • หลังปิดแป้นพิมพ์/ออกจากช่องกรอก → เลื่อนหน้ากลับบนสุด แถบบน (โลโก้/ชั้น) จะไม่ถูกดันหาย */
+(function () {
+  var coarse = false; try { coarse = window.matchMedia('(pointer:coarse)').matches; } catch (e) { }
+  if (!coarse) return;
+  function editing() { var a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(checkbox|radio|range|color|button)$/.test(a.type || ''); }
+  function reset() {
+    if (editing()) return;
+    try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.documentElement.scrollLeft = 0; document.body.scrollTop = 0; document.body.scrollLeft = 0; } catch (e) { }
+  }
+  window.FP_resetScroll = reset;
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false }); });
+  document.addEventListener('focusout', function () { setTimeout(reset, 80); setTimeout(reset, 400); }, true);
+  window.addEventListener('orientationchange', function () { setTimeout(reset, 250); });
+  window.addEventListener('pageshow', reset);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { setTimeout(reset, 120); });
+})();
+</script>
