@@ -44,6 +44,8 @@ h1,h2,h3,h4,.brand,.md-h{font-family:var(--head)}
 #topbar::-webkit-scrollbar{display:none}
 /* ฟุตเตอร์บาง ๆ */
 #appFooter,.hse-line{display:flex;align-items:center;justify-content:center;gap:8px;font-size:10px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--ink3);user-select:none}
+body.no-footer #app{grid-template-rows:56px 1fr}
+body.no-footer #appFooter{display:none}
 #appFooter{grid-column:1/-1;height:22px;border-top:1px solid var(--line);background:var(--panel)}
 .auth-card .foot.hse{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:22px;font-size:10px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--ink3)}
 .hse-line{margin-top:14px;padding:6px 0}

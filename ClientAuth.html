@@ -80,7 +80,7 @@ function showLoginUi(opts) {
       h('button', { type: 'button', class: 'btn icon auth-theme', id: 'lgTheme', title: 'สลับธีมมืด/สว่าง (จำไว้ในเครื่องนี้)', 'aria-label': 'สลับธีม', onclick: function () { FP.toggleTheme(); } }, ico('palette')),
       h('div', { class: 'brand-s' }, FP.logoImg(92, 'card') || h('span', { class: 'logo', text: '🔥' })),
       h('h2', { text: 'เข้าสู่ระบบ' }), h('p', { class: 'muted', text: 'ใช้บัญชีที่ผู้ดูแลระบบสร้างให้' }), form,
-      h('p', { class: 'foot hse' }, 'Health, Safety & Environmental')));
+      h('p', { class: 'foot hse', hidden: !window.FOOTER_TEXT, text: window.FOOTER_TEXT || '' })));
   $('#authRoot').appendChild(loginEl);
   $('#loading').hidden = true;
   setTimeout(function () { user.focus(); }, 30);
@@ -255,13 +255,15 @@ function paneGeneral(pane, m) {
   var cfg = S.cfg;
   var f = {
     appTitle: h('input', { type: 'text', value: cfg.appTitle || '' }), projectName: h('input', { type: 'text', value: cfg.projectName || '' }), siteName: h('input', { type: 'text', value: cfg.siteName || '' }),
+    footerText: h('input', { type: 'text', maxlength: 80, placeholder: 'เว้นว่าง = ซ่อนฟุตเตอร์', value: cfg.footerText === undefined ? 'Health, Safety & Environmental' : cfg.footerText }),
     defaultIconUnits: h('input', { type: 'number', min: 8, max: 200, value: cfg.defaultIconUnits || 36 }), coverageRadiusM: h('input', { type: 'number', min: 1, value: cfg.coverageRadiusM || 20 }),
     refreshSeconds: h('input', { type: 'number', min: 0, value: cfg.refreshSeconds || 60 }),
     sessionHours: h('input', { type: 'number', min: 1, max: 168, value: cfg.sessionHours || 12 }), rememberDays: h('input', { type: 'number', min: 1, max: 365, value: cfg.rememberDays || 30 })
   };
   pane.appendChild(h('div', { class: 'grid2' },
     h('div', null, h('label', { class: 'f', text: 'ชื่อแอป' }), f.appTitle), h('div', null, h('label', { class: 'f', text: 'ชื่อโครงการ (ขึ้นบนรายงาน)' }), f.projectName),
-    h('div', null, h('label', { class: 'f', text: 'สถานที่/อาคาร' }), f.siteName), h('div', null, h('label', { class: 'f', text: 'ขนาดไอคอนเริ่มต้น (หน่วย)' }), f.defaultIconUnits),
+    h('div', null, h('label', { class: 'f', text: 'สถานที่/อาคาร' }), f.siteName), h('div', null, h('label', { class: 'f', text: 'ข้อความฟุตเตอร์ (เว้นว่าง = ซ่อน)' }), f.footerText),
+    h('div', null, h('label', { class: 'f', text: 'ขนาดไอคอนเริ่มต้น (หน่วย)' }), f.defaultIconUnits),
     h('div', null, h('label', { class: 'f', text: 'รัศมีครอบคลุมถังดับเพลิง (ม.)' }), f.coverageRadiusM), h('div', null, h('label', { class: 'f', text: 'ซิงก์จาก Sheet ทุก (วินาที, 0=ปิด)' }), f.refreshSeconds),
     h('div', null, h('label', { class: 'f', text: 'อายุการเข้าสู่ระบบ (ชั่วโมง)' }), f.sessionHours), h('div', null, h('label', { class: 'f', text: 'อายุเมื่อติ๊ก "จำฉันไว้" (วัน)' }), f.rememberDays)),
     h('p', { class: 'muted small', text: 'หน่วยขนาดไอคอน: ด้านที่ยาวที่สุดของภาพแปลน = 2000 หน่วย (ทำให้ขนาดสม่ำเสมอแม้เปลี่ยนความละเอียดแปลน)' }));
@@ -272,9 +274,9 @@ function paneGeneral(pane, m) {
     S.webAppUrl ? h('button', { class: 'btn', onclick: function () { copyText(S.webAppUrl).then(function () { toast('คัดลอกลิงก์เว็บแอปแล้ว', 'ok'); }); } }, ico('link'), 'คัดลอกลิงก์เว็บแอป (สำหรับผู้ใช้ที่ล็อกอิน)') : null));
   m.setActions([{ label: 'ปิด' }, {
     label: 'บันทึกตั้งค่า', kind: 'pri', onClick: function (b) {
-      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
+      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, footerText: f.footerText.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
       b.disabled = true;
-      api('api_saveConfig', payload).then(function (c) { S.cfg = c; document.title = S.cfg.appTitle; $('#appTitle').textContent = S.cfg.appTitle; FP.startPolling(); FP.paint(); toast('บันทึกตั้งค่าแล้ว', 'ok'); m.close(); })
+      api('api_saveConfig', payload).then(function (c) { S.cfg = c; document.title = S.cfg.appTitle; $('#appTitle').textContent = S.cfg.appTitle; FP.applyFooter(); FP.startPolling(); FP.paint(); toast('บันทึกตั้งค่าแล้ว', 'ok'); m.close(); })
         .catch(function (e) { toast(e.message, 'err'); b.disabled = false; });
       return false;
     }

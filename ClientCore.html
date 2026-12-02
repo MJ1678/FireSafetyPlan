@@ -1228,6 +1228,20 @@ function setTheme(t, fromServer) {
 FP.setTheme = setTheme;
 FP.theme = function () { return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; };
 
+/** ข้อความฟุตเตอร์ (ตั้งค่าได้ในหน้าตั้งค่า) — ว่าง = ซ่อน */
+FP.footerText = function () {
+  var v = (S.cfg && S.cfg.footerText !== undefined && S.cfg.footerText !== null) ? S.cfg.footerText : window.FOOTER_TEXT;
+  return String(v === undefined || v === null ? '' : v);
+};
+FP.applyFooter = function () {
+  var t = FP.footerText();
+  window.FOOTER_TEXT = t;            // หน้าล็อกอินหลังออกจากระบบจะใช้ข้อความล่าสุด
+  var f = document.getElementById('appFooter'); if (f) f.textContent = t;
+  document.body.classList.toggle('no-footer', !t);
+  var hs = document.querySelectorAll('.hse-line, .auth-card .foot.hse');
+  for (var i = 0; i < hs.length; i++) { hs[i].textContent = t; hs[i].hidden = !t; }
+};
+
 function applyBootstrap(d) {
   S.user = d.user;
   // เครื่องนี้ยังไม่เคยเลือกธีม (เครื่องใหม่/ล้างข้อมูล) → ใช้ค่าที่บัญชีนี้เลือกไว้ล่าสุด
@@ -1236,6 +1250,7 @@ function applyBootstrap(d) {
   reindex();
   (window.BUILTIN_ICONS || []).forEach(function (ic) { registerIcon(ic, true); });
   (d.icons || []).forEach(function (ic) { registerIcon(ic, false); });
+  FP.applyFooter();
 }
 
 function boot() {

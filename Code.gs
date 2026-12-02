@@ -38,6 +38,7 @@ var DEFAULT_CONFIG = {
   appTitle: 'Fire Safety Plan Manager',
   projectName: '',
   siteName: '',
+  footerText: 'Health, Safety & Environmental',   // ข้อความฟุตเตอร์ (เว้นว่าง = ซ่อนฟุตเตอร์)
   sessionHours: 12,
   rememberDays: 30,
   defaultIconUnits: 36,
@@ -63,6 +64,7 @@ function doGet(e) {
   var appUrl = ''; try { appUrl = ScriptApp.getService().getUrl() || ''; } catch (e2) { }
   t.appUrl = appUrl;
   t.appTitle = String(cfg.appTitle || 'Fire Safety Plan Manager');
+  t.footerText = String(cfg.footerText === undefined || cfg.footerText === null ? DEFAULT_CONFIG.footerText : cfg.footerText);   // ใช้กับหน้าล็อกอิน (ยังไม่มี bootstrap)
   var out = t.evaluate()
     .setTitle(cfg.appTitle || 'Fire Safety Plan Manager')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover')
@@ -434,7 +436,7 @@ function publicConfig_(cfg) {
   var c = ctx_();
   if (c.role === 'admin') return cfg;
   var out = {};
-  ['appTitle', 'projectName', 'siteName', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds'].forEach(function (k) { out[k] = cfg[k]; });
+  ['appTitle', 'projectName', 'siteName', 'footerText', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds'].forEach(function (k) { out[k] = cfg[k]; });
   return out;
 }
 
@@ -868,13 +870,13 @@ function api_saveConfig_(obj) {
   var user = requireRole_('admin');
   var lock = lock_();
   try {
-    var allow = ['appTitle', 'projectName', 'siteName', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds', 'sessionHours', 'rememberDays'];
+    var allow = ['appTitle', 'projectName', 'siteName', 'footerText', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds', 'sessionHours', 'rememberDays'];
     allow.forEach(function (k) {
       if (obj[k] === undefined) return;
       var v = obj[k];
       if (k === 'sessionHours') v = Math.max(1, Math.min(168, num_(v, 12)));
       if (k === 'rememberDays') v = Math.max(1, Math.min(365, num_(v, 30)));
-      setConfigValue_(k, typeof v === 'number' ? v : str_(v, 200));
+      setConfigValue_(k, typeof v === 'number' ? v : (k === 'footerText' ? str_(v, 80).replace(/^\s+|\s+$/g, '') : str_(v, 200)));
     });
     log_(user, 'saveConfig', '', Object.keys(obj).join(','));
     return getConfig_();
