@@ -1261,38 +1261,51 @@ function setTool(t, typeId) {
 }
 FP.setTool = setTool;
 
+/** คีย์ที่กด แบบไม่ขึ้นกับภาษาของคีย์บอร์ด: ถ้าเป็นอักขระที่ไม่ใช่ ASCII (เช่นแป้นพิมพ์ไทย: Ctrl+ฟ = Ctrl+A)
+ *  ให้ใช้ตำแหน่งปุ่มจริง (e.code) แทน; เลย์เอาต์ละติน (QWERTY/AZERTY/Dvorak) ยังใช้ key ตามเดิม */
+var CODE_KEYS = { Minus: '-', Equal: '=', NumpadAdd: '+', NumpadSubtract: '-', Numpad0: '0', Digit0: '0' };
+function normKey(e) {
+  var k = e.key;
+  if (typeof k === 'string' && k.length === 1 && k.charCodeAt(0) > 126) {
+    var c = e.code || '', m = /^Key([A-Z])$/.exec(c);
+    if (m) return e.shiftKey ? m[1] : m[1].toLowerCase();
+    if (CODE_KEYS[c]) return CODE_KEYS[c];
+  }
+  return k;
+}
+FP.normKey = normKey;
 function onKey(e) {
-  var tg = e.target;
-  if (tg && /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) && e.key !== 'Escape') {
+  var key = normKey(e), tg = e.target, ctrl = e.ctrlKey || e.metaKey;
+  // รายการเลือก (select) ที่ค้างโฟกัสอยู่: ยังใช้ Ctrl+คีย์ลัดได้ (ปุ่มธรรมดายังเป็นการค้นหาในรายการ)
+  if (tg && /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) && key !== 'Escape' && !(tg.tagName === 'SELECT' && ctrl)) {
     // ช่องที่ไม่ได้พิมพ์ข้อความ (สไลเดอร์/ติ๊กถูก) ยังใช้คีย์ลัดได้ ยกเว้นลูกศรของสไลเดอร์
     var plain = tg.tagName === 'INPUT' && /^(range|checkbox)$/.test(tg.type);
-    if (!plain || (tg.type === 'range' && e.key.indexOf('Arrow') === 0) || e.key === ' ') return;
+    if (!plain || (tg.type === 'range' && key.indexOf('Arrow') === 0) || key === ' ') return;
   }
-  var ctrl = e.ctrlKey || e.metaKey;
-  if (e.key === ' ' && !spaceDown) { spaceDown = true; e.preventDefault(); return; }
-  if (ctrl && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-  if (ctrl && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
-  if (ctrl && (e.key === 'c' || e.key === 'C')) { copySelected(); return; }
-  if (ctrl && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); pasteClip(); return; }
-  if (ctrl && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); duplicateSelected(); return; }
-  if (ctrl && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); var F = curFloor(); if (F) { S.sel = new Set(markersOf(F.id).map(function (m) { return m.id; })); emit('selection'); paintSoon(); } return; }
-  if (e.key === 'Delete' || e.key === 'Backspace') { if (S.sel.size) { e.preventDefault(); deleteSelected(); } return; }
-  if (e.key === 'Escape') { if (S.tool !== 'select') setTool('select'); S.sel.clear(); S.pts = []; emit('selection'); paintSoon(); return; }
-  if (e.key === 'v' || e.key === 'V') { setTool('select'); return; }
-  if (e.key === 'h' || e.key === 'H') { setTool('pan'); return; }
-  if (e.key === 'm' || e.key === 'M') { setTool('measure'); return; }
-  if (e.key === 'l' || e.key === 'L') { toggleLabels(); return; }
-  if (e.key === '+' || e.key === '=') { zoomAt(1.25); return; }
-  if (e.key === '-' || e.key === '_') { zoomAt(0.8); return; }
-  if (e.key === '0') { fitView(); return; }
-  if (e.key === 'PageUp') { stepFloor(-1); return; }
-  if (e.key === 'PageDown') { stepFloor(1); return; }
-  if (e.key.indexOf('Arrow') === 0 && S.sel.size && canEdit()) {
+  if (key === ' ' && !spaceDown) { spaceDown = true; e.preventDefault(); return; }
+  if (ctrl && (key === 'z' || key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if (ctrl && (key === 'y' || key === 'Y')) { e.preventDefault(); redo(); return; }
+  if (ctrl && (key === 'c' || key === 'C')) { copySelected(); return; }
+  if (ctrl && (key === 'v' || key === 'V')) { e.preventDefault(); pasteClip(); return; }
+  if (ctrl && (key === 'd' || key === 'D')) { e.preventDefault(); duplicateSelected(); return; }
+  if (ctrl && (key === 'a' || key === 'A')) { e.preventDefault(); var F = curFloor(); if (F) { S.sel = new Set(markersOf(F.id).map(function (m) { return m.id; })); emit('selection'); paintSoon(); } return; }
+  if (key === 'Delete' || key === 'Backspace') { if (S.sel.size) { e.preventDefault(); deleteSelected(); } return; }
+  if (key === 'Escape') { if (S.tool !== 'select') setTool('select'); S.sel.clear(); S.pts = []; emit('selection'); paintSoon(); return; }
+  if (key === 'v' || key === 'V') { setTool('select'); return; }
+  if (key === 'h' || key === 'H') { setTool('pan'); return; }
+  if (key === 'm' || key === 'M') { setTool('measure'); return; }
+  if (key === 'l' || key === 'L') { toggleLabels(); return; }
+  if (key === '+' || key === '=') { zoomAt(1.25); return; }
+  if (key === '-' || key === '_') { zoomAt(0.8); return; }
+  if (key === '0') { fitView(); return; }
+  if (key === 'PageUp') { stepFloor(-1); return; }
+  if (key === 'PageDown') { stepFloor(1); return; }
+  if (key.indexOf('Arrow') === 0 && S.sel.size && canEdit()) {
     e.preventDefault();
     var g = G(); if (!g) return;
     var step = (e.shiftKey ? 10 : 1) * g.unit * 2;
-    var dxs = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
-    var dys = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+    var dxs = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+    var dys = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
     // เลื่อนตามทิศบนหน้าจอ
     var ip = toImage(g, { tx: 0, ty: 0, k: 1 }, dxs, dys), ip0 = toImage(g, { tx: 0, ty: 0, k: 1 }, 0, 0);
     var dix = ip.x - ip0.x, diy = ip.y - ip0.y;
@@ -1436,6 +1449,8 @@ function boot() {
   cv.addEventListener('wheel', onWheel, { passive: false });
   cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   document.addEventListener('keydown', onKey);
+  // เลือกจากรายการแล้วคืนโฟกัส เพื่อให้คีย์ลัดใช้ได้ต่อทันที (ไม่ต้องคลิกแปลนก่อน)
+  document.addEventListener('change', function (e) { var t = e.target; if (t && t.tagName === 'SELECT' && !t.multiple) setTimeout(function () { try { t.blur(); } catch (x) { } }, 0); }, true);
   document.addEventListener('keyup', onKeyUp);
 
   $('#floorPrev').onclick = function () { stepFloor(-1); };
