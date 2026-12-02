@@ -775,13 +775,30 @@ function ensureFonts() {
 
 
 /* ---------- ตารางสัญลักษณ์และจำนวน (แยกใช้ได้ทั้งบนหน้าแปลนและเป็นหน้าเฉพาะ) ---------- */
-function buildLegendLines(sm) {
+/** ถังดับเพลิง = ชนิดในหมวด 'ext' */
+function isExtType(t) { return !!t && t.category === 'ext'; }
+/** ตำแหน่งที่ตั้งของถังดับเพลิงแต่ละชนิด (จากช่อง "ชื่อ / คำอธิบายตำแหน่ง") เฉพาะที่ระบุไว้:
+ *  ถังที่วางเป็นจุดเอง = รหัสของถัง · ถังที่อยู่ในตู้ = รหัสของตู้ (+ ×จำนวนถ้ามากกว่า 1) */
+function extLocations(F, typeId) {
+  var out = [];
+  FP.markersOf(F.id).forEach(function (m) {
+    var loc = String(m.label || '').trim(); if (!loc) return;
+    if (m.typeId === typeId) out.push({ code: m.code || '', loc: loc, qty: 1, cab: false });
+    FP.innerItems(m).forEach(function (c) { if (c.typeId === typeId) out.push({ code: m.code || '', loc: loc, qty: c.qty, cab: m.typeId !== typeId }); });
+  });
+  out.sort(function (a, b) { return String(a.code).localeCompare(String(b.code), 'th', { numeric: true }); });
+  return out;
+}
+function buildLegendLines(sm, F, withLocs) {
   var lines = [];
   S.cats.forEach(function (c) {
     var ts = S.types.filter(function (t) { return t.category === c.id && sm.byType[t.id]; });
     if (!ts.length) return;
     lines.push({ kind: 'cat', c: c, n: sm.byCat[c.id] || 0 });
-    ts.forEach(function (t) { lines.push({ kind: 'type', t: t, c: c, n: sm.byType[t.id] }); });
+    ts.forEach(function (t) {
+      lines.push({ kind: 'type', t: t, c: c, n: sm.byType[t.id] });
+      if (withLocs && F && isExtType(t)) extLocations(F, t.id).forEach(function (e) { lines.push({ kind: 'loc', e: e }); });
+    });
   });
   return lines;
 }
@@ -810,7 +827,8 @@ function drawFocusNote(cx, ft, floorTxt, x, y, f, FONT, floorPx) {
 function focusName(ft) { return FP.focusNames(ft); }
 function legendHeight(lines, f) {
   var rowH = Math.round(64 * f), headH = Math.round(54 * f);
-  return Math.round(80 * f) + lines.reduce(function (a, l) { return a + (l.kind === 'cat' ? headH : rowH); }, 0) + Math.round(220 * f);
+  var locH = Math.round(40 * f);
+  return Math.round(80 * f) + lines.reduce(function (a, l) { return a + (l.kind === 'cat' ? headH : l.kind === 'loc' ? locH : rowH); }, 0) + Math.round(220 * f);
 }
 function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
   var FONT = FP.FONT, rowH = Math.round(64 * f), headH = Math.round(54 * f), y = ly;
@@ -823,6 +841,16 @@ function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
       cx.fillStyle = '#111827'; cx.font = '700 ' + Math.round(28 * f) + 'px ' + FONT; cx.textAlign = 'left';
       cx.fillText(l.c.name, lx + Math.round(50 * f), y + Math.round(38 * f));
       cx.textAlign = 'right'; cx.fillText(l.n + ' รายการ', lx + LW - Math.round(24 * f), y + Math.round(38 * f)); y += headH;
+    } else if (l.kind === 'loc') {
+      var e = l.e, lh = Math.round(40 * f), tx0 = lx + Math.round(100 * f), maxLW = LW - Math.round(100 * f + 24 * f);
+      cx.textAlign = 'left'; cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#374151';
+      var head = (e.code ? e.code : '–') + (e.cab ? ' (ในตู้)' : '') + (e.qty > 1 ? ' ×' + e.qty : '') + '  ', hw = cx.measureText(head).width;
+      cx.fillText(head, tx0, y + Math.round(27 * f));
+      cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563';
+      var ltxt = e.loc; while (cx.measureText(ltxt).width > maxLW - hw && ltxt.length > 3) ltxt = ltxt.slice(0, -2);
+      if (ltxt !== e.loc) ltxt += '…';
+      cx.fillText(ltxt, tx0 + hw, y + Math.round(27 * f));
+      y += lh;
     } else {
       var ic = FP.iconOf(l.t), box = Math.round(52 * f);
       if (ic && ic.img) {
@@ -856,7 +884,7 @@ function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
 function renderLegendCanvas(F, o) {
   o = o || {};
   var f = (o.longSide || 2400) / 2400, M = Math.round(36 * f), lg = o.logo !== false && !!FP.LOGO_IMG && o.title !== false, HH = o.title === false ? 0 : Math.round((lg ? 215 : 130) * f), LW = Math.round(1000 * f);
-  var sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType), lines = buildLegendLines(sm), H = Math.max(legendHeight(lines, f), Math.round(500 * f));
+  var sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType), lines = buildLegendLines(sm, F, o.locs !== false), H = Math.max(legendHeight(lines, f), Math.round(500 * f));
   var W = M + LW + M, Hh = M + HH + H + M;
   var c = document.createElement('canvas'); c.width = W; c.height = Hh;
   var cx = c.getContext('2d'), FONT = FP.FONT;
@@ -883,7 +911,7 @@ function renderFloorCanvas(F, img, o) {
   var M = Math.round(36 * f), HH = o.title === false ? 0 : Math.round(130 * f), LW = o.legend ? Math.round(600 * f) : 0;
   var markers = o.focusType ? FP.displayMarkers(F.id, o.focusType) : FP.markersOf(F.id), sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType);
 
-  var lines = LW ? buildLegendLines(sm) : [], legendH = LW ? legendHeight(lines, f) : 0;
+  var lines = LW ? buildLegendLines(sm, F, o.locs !== false) : [], legendH = LW ? legendHeight(lines, f) : 0;
   var W = M + planW + (LW ? M + LW : 0) + M, Hh = M + HH + Math.max(planH, legendH) + M;
   var c = document.createElement('canvas'); c.width = W; c.height = Hh;
   var cx = c.getContext('2d');
@@ -970,6 +998,7 @@ FP.openExport = function () {
   var qual = h('select', null, [['2400', 'ปกติ (ด้านยาว 2,400 px)'], ['4000', 'สูง (4,000 px)'], ['6000', 'สูงมาก (6,000 px – ใช้หน่วยความจำมาก)']].map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
   var lsOn = false; try { lsOn = localStorage.getItem('fp_legendplan') === '1'; } catch (e) { }
   var optLegend = h('input', { type: 'checkbox', checked: lsOn, onchange: function () { try { localStorage.setItem('fp_legendplan', optLegend.checked ? '1' : '0'); } catch (e) { } } }), optLegendPage = h('input', { type: 'checkbox', checked: true }), optLogo = h('input', { type: 'checkbox', checked: (function () { try { return localStorage.getItem('fp_exportlogo') !== '0'; } catch (e) { return true; } })(), onchange: function () { try { localStorage.setItem('fp_exportlogo', optLogo.checked ? '1' : '0'); } catch (e) { } } }), optTitle = h('input', { type: 'checkbox', checked: true }), optCover = h('input', { type: 'checkbox', checked: S.opts.coverage });
+  var optLocs = h('input', { type: 'checkbox', id: 'exLocs', checked: (function () { try { return localStorage.getItem('fp_legendloc') !== '0'; } catch (e) { return true; } })(), onchange: function () { try { localStorage.setItem('fp_legendloc', optLocs.checked ? '1' : '0'); } catch (e) { } } });
   var optDrive = h('input', { type: 'checkbox' });
 
   /* ตัวกรองชนิดสำหรับส่งออก: แตะชนิดเพื่อให้ภาพ/PDF แสดงเฉพาะชนิดนั้น (ตู้ที่มีชนิดนั้นอยู่ภายในจะแสดงเป็นชนิดนั้นแทน) – เริ่มจากตัวกรองที่เปิดอยู่บนหน้าจอ */
@@ -1009,7 +1038,7 @@ FP.openExport = function () {
     if (!F || !S.img) return toast('ยังไม่มีแปลน', 'err');
     busy(true, 'กำลังสร้างภาพ…');
     ensureFonts().then(FP.nextFrame).then(function () {
-      var c = renderFloorCanvas(F, S.img, { longSide: +qual.value, legend: optLegend.checked && FP.perm('summary'), title: optTitle.checked, logo: optLogo.checked, coverage: optCover.checked && F.mPerUnit > 0, focusType: exFocus });
+      var c = renderFloorCanvas(F, S.img, { longSide: +qual.value, legend: optLegend.checked && FP.perm('summary'), title: optTitle.checked, logo: optLogo.checked, coverage: optCover.checked && F.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked });
       return canvasBlob(c, 'image/png');
     }).then(function (b) { return deliver(b, 'แปลน-' + safeName(F.name) + fsuffix() + dateSuffix() + '.png'); })
       .catch(function (e) { toast('สร้างภาพไม่สำเร็จ: ' + e.message, 'err'); }).then(function () { busy(false); });
@@ -1018,7 +1047,7 @@ FP.openExport = function () {
   function exportLegendPng() {
     if (!F) return toast('ยังไม่มีแปลน', 'err');
     busy(true, 'กำลังสร้างภาพสัญลักษณ์…');
-    ensureFonts().then(FP.nextFrame).then(function () { return canvasBlob(renderLegendCanvas(F, { longSide: +qual.value, title: optTitle.checked, logo: optLogo.checked, focusType: exFocus }), 'image/png'); })
+    ensureFonts().then(FP.nextFrame).then(function () { return canvasBlob(renderLegendCanvas(F, { longSide: +qual.value, title: optTitle.checked, logo: optLogo.checked, focusType: exFocus, locs: optLocs.checked }), 'image/png'); })
       .then(function (b) { return deliver(b, 'สัญลักษณ์-' + safeName(F.name) + fsuffix() + dateSuffix() + '.png'); })
       .catch(function (e) { toast('สร้างภาพไม่สำเร็จ: ' + e.message, 'err'); }).then(function () { busy(false); });
   }
@@ -1040,8 +1069,8 @@ FP.openExport = function () {
       if (optSum.checked) chain = chain.then(function () { status.textContent = 'สร้างหน้าสรุป…'; return FP.nextFrame(function () { addPage(renderSummaryCanvas(chosen.map(function (f) { return f.id; }), optLogo.checked, exFocus)); done++; bar.style.width = (done / total * 100) + '%'; }); });
       chosen.forEach(function (f) {
         chain = chain.then(function () { status.textContent = 'กำลังสร้างหน้า ' + f.name + ' (' + (done + 1) + '/' + total + ')'; return FP.getPlanImage(f); })
-          .then(function (img) { return FP.nextFrame(function () { addPage(renderFloorCanvas(f, img, { longSide: +pdfQual.value, legend: optLegend.checked, title: true, logo: optLogo.checked, coverage: optCover.checked && f.mPerUnit > 0, focusType: exFocus })); done++; bar.style.width = (done / total * 100) + '%'; }); })
-          .then(function () { if (!optLegendPage.checked) return; return FP.nextFrame(function () { addPage(renderLegendCanvas(f, { longSide: +pdfQual.value, title: true, logo: optLogo.checked, focusType: exFocus })); done++; bar.style.width = (done / total * 100) + '%'; }); });
+          .then(function (img) { return FP.nextFrame(function () { addPage(renderFloorCanvas(f, img, { longSide: +pdfQual.value, legend: optLegend.checked, title: true, logo: optLogo.checked, coverage: optCover.checked && f.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); })
+          .then(function () { if (!optLegendPage.checked) return; return FP.nextFrame(function () { addPage(renderLegendCanvas(f, { longSide: +pdfQual.value, title: true, logo: optLogo.checked, focusType: exFocus, locs: optLocs.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); });
       });
       return chain.then(function () { return doc.output('blob'); });
     }).then(function (blob) { return deliver(blob, 'รายงานตำแหน่งอุปกรณ์' + fsuffix() + dateSuffix() + '.pdf'); })
@@ -1071,7 +1100,7 @@ FP.openExport = function () {
   body.appendChild(h('label', { class: 'row small ex-date', style: { marginTop: '4px' } }, optDate, 'ใส่วันที่ในไฟล์ที่ส่งออก (หัวกระดาษในภาพ/PDF และชื่อไฟล์) — เอาติ๊กออกเพื่อไม่แสดงวันที่'));
   body.appendChild(h('h4', { text: '1) ภาพแปลนชั้นปัจจุบัน (PNG) – ' + (F ? F.name : '-'), style: { margin: '14px 0 6px' } }));
   body.appendChild(h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ความละเอียด' }), qual),
-    h('div', null, h('label', { class: 'row small', style: { marginTop: '24px' } }, optTitle, 'หัวกระดาษ (ชื่อโครงการ/ชั้น)'), window.APP_LOGO ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLogo, 'แสดงโลโก้ในหัวกระดาษ') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLegend, 'แสดงตารางสัญลักษณ์บนหน้าแปลนด้วย (ปกติแยกเป็นอีกภาพ)') : null, h('label', { class: 'row small', style: { marginTop: '4px' } }, optCover, 'วงรัศมีครอบคลุม (ต้องตั้งสเกล)'))));
+    h('div', null, h('label', { class: 'row small', style: { marginTop: '24px' } }, optTitle, 'หัวกระดาษ (ชื่อโครงการ/ชั้น)'), window.APP_LOGO ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLogo, 'แสดงโลโก้ในหัวกระดาษ') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLegend, 'แสดงตารางสัญลักษณ์บนหน้าแปลนด้วย (ปกติแยกเป็นอีกภาพ)') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' }, title: 'ใช้กับตารางสัญลักษณ์ทั้งบนหน้าแปลนและหน้าสัญลักษณ์แยก' }, optLocs, 'ระบุตำแหน่งที่ตั้งของถังดับเพลิงในตารางสัญลักษณ์ (ถ้ากรอกไว้)') : null, h('label', { class: 'row small', style: { marginTop: '4px' } }, optCover, 'วงรัศมีครอบคลุม (ต้องตั้งสเกล)'))));
   body.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } }, h('button', { class: 'btn pri', onclick: exportPng }, ico('image'), 'PNG แปลน'), FP.perm('summary') ? h('button', { class: 'btn', onclick: exportLegendPng }, ico('chart'), 'PNG สัญลักษณ์และจำนวน (แยกภาพ)') : null));
   body.appendChild(h('p', { class: 'muted small', text: 'ภาพจะใช้การหมุนแปลน ขนาดไอคอน และการแสดงข้อความตามที่ตั้งไว้บนหน้าจอ' }));
 
