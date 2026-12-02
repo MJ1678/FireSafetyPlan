@@ -777,16 +777,21 @@ function ensureFonts() {
 /* ---------- ตารางสัญลักษณ์และจำนวน (แยกใช้ได้ทั้งบนหน้าแปลนและเป็นหน้าเฉพาะ) ---------- */
 /** ถังดับเพลิง = ชนิดในหมวด 'ext' */
 function isExtType(t) { return !!t && t.category === 'ext'; }
-/** ตำแหน่งที่ตั้งของถังดับเพลิงแต่ละชนิด (จากช่อง "ชื่อ / คำอธิบายตำแหน่ง") เฉพาะที่ระบุไว้:
- *  ถังที่วางเป็นจุดเอง = รหัสของถัง · ถังที่อยู่ในตู้ = รหัสของตู้ (+ ×จำนวนถ้ามากกว่า 1) */
+/** ตำแหน่ง/พื้นที่ของถังดับเพลิงแต่ละชนิด (จากช่อง "ชื่อ / คำอธิบายตำแหน่ง") เฉพาะที่ระบุไว้ –
+ *  รวมถังที่มีชื่อตำแหน่งเดียวกันเป็นบรรทัดเดียว พร้อมจำนวนถัง (ถังในตู้นับตามชื่อตำแหน่งของตู้) */
 function extLocations(F, typeId) {
-  var out = [];
+  var map = {}, out = [];
   FP.markersOf(F.id).forEach(function (m) {
-    var loc = String(m.label || '').trim(); if (!loc) return;
-    if (m.typeId === typeId) out.push({ code: m.code || '', loc: loc, qty: 1, cab: false });
-    FP.innerItems(m).forEach(function (c) { if (c.typeId === typeId) out.push({ code: m.code || '', loc: loc, qty: c.qty, cab: m.typeId !== typeId }); });
+    var loc = String(m.label || '').trim().replace(/\s+/g, ' '); if (!loc) return;
+    var n = 0;
+    if (m.typeId === typeId) n += 1;
+    FP.innerItems(m).forEach(function (c) { if (c.typeId === typeId) n += (c.qty || 1); });
+    if (!n) return;
+    var k = loc.toLowerCase();
+    if (!map[k]) { map[k] = { loc: loc, qty: 0 }; out.push(map[k]); }
+    map[k].qty += n;
   });
-  out.sort(function (a, b) { return String(a.code).localeCompare(String(b.code), 'th', { numeric: true }); });
+  out.sort(function (a, b) { return String(a.loc).localeCompare(String(b.loc), 'th', { numeric: true }); });
   return out;
 }
 function buildLegendLines(sm, F, withLocs) {
@@ -842,14 +847,14 @@ function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
       cx.fillText(l.c.name, lx + Math.round(50 * f), y + Math.round(38 * f));
       cx.textAlign = 'right'; cx.fillText(l.n + ' รายการ', lx + LW - Math.round(24 * f), y + Math.round(38 * f)); y += headH;
     } else if (l.kind === 'loc') {
-      var e = l.e, lh = Math.round(40 * f), tx0 = lx + Math.round(100 * f), maxLW = LW - Math.round(100 * f + 24 * f);
-      cx.textAlign = 'left'; cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#374151';
-      var head = (e.code ? e.code : '–') + (e.cab ? ' (ในตู้)' : '') + (e.qty > 1 ? ' ×' + e.qty : '') + '  ', hw = cx.measureText(head).width;
-      cx.fillText(head, tx0, y + Math.round(27 * f));
-      cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563';
-      var ltxt = e.loc; while (cx.measureText(ltxt).width > maxLW - hw && ltxt.length > 3) ltxt = ltxt.slice(0, -2);
+      var e = l.e, lh = Math.round(40 * f), tx0 = lx + Math.round(100 * f);
+      var cnt = e.qty + ' ถัง'; cx.textAlign = 'right'; cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#374151';
+      cx.fillText(cnt, lx + LW - Math.round(24 * f), y + Math.round(27 * f));
+      var cw = cx.measureText(cnt).width, maxLW = LW - Math.round(100 * f + 24 * f) - cw - Math.round(16 * f);
+      cx.textAlign = 'left'; cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563';
+      var ltxt = e.loc; while (cx.measureText(ltxt).width > maxLW && ltxt.length > 3) ltxt = ltxt.slice(0, -2);
       if (ltxt !== e.loc) ltxt += '…';
-      cx.fillText(ltxt, tx0 + hw, y + Math.round(27 * f));
+      cx.fillText(ltxt, tx0, y + Math.round(27 * f));
       y += lh;
     } else {
       var ic = FP.iconOf(l.t), box = Math.round(52 * f);
