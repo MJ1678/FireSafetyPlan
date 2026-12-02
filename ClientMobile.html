@@ -198,7 +198,7 @@ function openMore() {
     prefs.appendChild(h('button', { class: 'btn wide', onclick: function () { closeMore(); FP.logout(); } }, ico('logout'), 'ออกจากระบบ'));
   }
   body.appendChild(prefs);
-  body.appendChild(h('div', { class: 'hse-line' }, h('i'), 'Health, Safety & Environmental'));
+  body.appendChild(h('div', { class: 'hse-line' }, 'Health, Safety & Environmental'));
   more.appendChild(head); more.appendChild(body);
   document.body.appendChild(moreBack); document.body.appendChild(more);
   // ย้ายปุ่มจริง

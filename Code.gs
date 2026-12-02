@@ -11,6 +11,7 @@
  */
 
 var APP_VERSION = '1.0.0';
+var FAVICON_URL_ = 'https://mj1678.github.io/FireSafetyPlan/favicon.png';   // โฮสต์บน GitHub Pages (docs/favicon.png)
 var TZ = 'Asia/Bangkok';
 
 var SHEET = {
@@ -62,10 +63,13 @@ function doGet(e) {
   var appUrl = ''; try { appUrl = ScriptApp.getService().getUrl() || ''; } catch (e2) { }
   t.appUrl = appUrl;
   t.appTitle = String(cfg.appTitle || 'Fire Safety Plan Manager');
-  return t.evaluate()
+  var out = t.evaluate()
     .setTitle(cfg.appTitle || 'Fire Safety Plan Manager')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  // ไอคอนเว็บ (favicon) — ถ้าตั้งไม่ได้ให้ข้ามไป ไม่ให้หน้าเว็บล่ม
+  try { out.setFaviconUrl(FAVICON_URL_); } catch (e3) { }
+  return out;
 }
 
 function include(filename) {
