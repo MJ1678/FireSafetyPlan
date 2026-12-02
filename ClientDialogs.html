@@ -787,9 +787,13 @@ function buildLegendLines(sm) {
 }
 /** สรุปเฉพาะชนิดเดียว (ใช้ตอนส่งออกแบบกรองชนิด) – จำนวนรวมชนิดนั้นรวมที่อยู่ในตู้ */
 function focusSm(sm, ft) {
-  if (!ft) return sm;
-  var n = sm.byType[ft] || 0, t = FP.typeById(ft), o = Object.assign({}, sm);
-  o.byType = {}; o.byType[ft] = n; o.byCat = {}; if (t) o.byCat[t.category] = n; o.total = n; o.inner = 0; o.byStatus = {};
+  var ids = FP.focusIds(ft);
+  if (!ids.length) return sm;
+  var o = Object.assign({}, sm); o.byType = {}; o.byCat = {}; o.total = 0; o.inner = 0; o.byStatus = {};
+  ids.forEach(function (id) {
+    var n = sm.byType[id] || 0, t = FP.typeById(id); if (!t) return;
+    o.byType[id] = n; o.byCat[t.category] = (o.byCat[t.category] || 0) + n; o.total += n;
+  });
   return o;
 }
 /** หัวกระดาษเมื่อส่งออกแบบกรองชนิด: ต่อท้ายบรรทัดชื่อชั้นด้วย "• เฉพาะ: <ชนิด>" (ตัดข้อความให้พอดีความกว้างภาพ) */
@@ -803,7 +807,7 @@ function drawFocusNote(cx, ft, floorTxt, x, y, f, FONT, floorPx) {
   if (txt !== '•  เฉพาะ: ' + nm) txt += '…';
   cx.fillText(txt, x1, y); cx.restore();
 }
-function focusName(ft) { var t = ft && FP.typeById(ft); return t ? t.name : ''; }
+function focusName(ft) { return FP.focusNames(ft); }
 function legendHeight(lines, f) {
   var rowH = Math.round(64 * f), headH = Math.round(54 * f);
   return Math.round(80 * f) + lines.reduce(function (a, l) { return a + (l.kind === 'cat' ? headH : rowH); }, 0) + Math.round(220 * f);
@@ -969,7 +973,7 @@ FP.openExport = function () {
   var optDrive = h('input', { type: 'checkbox' });
 
   /* ตัวกรองชนิดสำหรับส่งออก: แตะชนิดเพื่อให้ภาพ/PDF แสดงเฉพาะชนิดนั้น (ตู้ที่มีชนิดนั้นอยู่ภายในจะแสดงเป็นชนิดนั้นแทน) – เริ่มจากตัวกรองที่เปิดอยู่บนหน้าจอ */
-  var exFocus = (S.focusType && FP.typeById(S.focusType)) ? S.focusType : '';
+  var exFocus = FP.focusIds(S.focusType).filter(function (id) { return !!FP.typeById(id); }).join(',');
   var present = {}; S.markers.forEach(function (m) { present[m.typeId] = 1; FP.innerItems(m).forEach(function (c) { present[c.typeId] = 1; }); });
   var focusBox = h('div', { class: 'ex-focus' }), focusNote = h('div', { class: 'muted small', style: { marginTop: '6px' } });
   function renderFocus() {
@@ -979,14 +983,14 @@ FP.openExport = function () {
       if (!ts.length) return;
       var row = h('div', { class: 'ex-fgrp' }, h('span', { class: 'ex-fcat', style: { '--c': c.color } }, h('i'), c.name));
       ts.forEach(function (t) {
-        row.appendChild(h('button', { type: 'button', class: 'ex-chip' + (exFocus === t.id ? ' on' : ''), title: t.name, 'aria-pressed': exFocus === t.id ? 'true' : 'false', onclick: function () { exFocus = exFocus === t.id ? '' : t.id; renderFocus(); } }, FP.iconImg(t), h('span', { text: t.name })));
+        row.appendChild(h('button', { type: 'button', class: 'ex-chip' + (FP.focusIds(exFocus).indexOf(t.id) >= 0 ? ' on' : ''), title: t.name, 'aria-pressed': FP.focusIds(exFocus).indexOf(t.id) >= 0 ? 'true' : 'false', onclick: function () { var l = FP.focusIds(exFocus), k = l.indexOf(t.id); if (k >= 0) l.splice(k, 1); else l.push(t.id); exFocus = l.join(','); renderFocus(); } }, FP.iconImg(t), h('span', { text: t.name })));
       });
       focusBox.appendChild(row);
     });
-    focusNote.textContent = exFocus ? 'จะส่งออกเฉพาะ: ' + focusName(exFocus) + ' (PNG แปลน / PNG สัญลักษณ์ / PDF) – แตะซ้ำเพื่อยกเลิก' : 'ไม่เลือก = ส่งออกทุกชนิดตามปกติ';
+    focusNote.textContent = exFocus ? 'จะส่งออกเฉพาะ: ' + focusName(exFocus) + ' (PNG แปลน / PNG สัญลักษณ์ / PDF) – เลือกได้หลายชนิด แตะซ้ำเพื่อเอาออก' : 'ไม่เลือก = ส่งออกทุกชนิดตามปกติ • แตะหลายชนิดเพื่อส่งออกเฉพาะชนิดเหล่านั้น';
   }
   renderFocus();
-  function fsuffix() { return exFocus ? '-' + safeName(focusName(exFocus)) : ''; }
+  function fsuffix() { var ns = FP.focusIds(exFocus).map(function (id) { return focusName(id); }).filter(Boolean).join('+'); return ns ? '-' + safeName(ns.length > 60 ? ns.slice(0, 60) : ns) : ''; }
   var status = h('div', { class: 'muted small', style: { marginTop: '8px' } }), prog = h('div', { class: 'prog', hidden: true }, h('i'));
 
   var floorChecks = S.floors.map(function (f) { return { f: f, cb: h('input', { type: 'checkbox', checked: f.visible !== false && FP.markersOf(f.id).length > 0 }) }; });

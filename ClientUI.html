@@ -76,7 +76,7 @@ FP.innerItems = function (m) {
 };
 /** ผู้ชม: แสดงเฉพาะชนิดที่เลือก (ซ่อนชนิดอื่น) · '' = แสดงทั้งหมด */
 FP.setFocus = function (typeId) {
-  S.focusType = typeId || '';
+  S.focusType = FP.focusIds(typeId).join(',');
   var F = FP.curFloor();
   if (F && S.sel.size) {   // ตัดรายการที่ถูกซ่อนออกจากการเลือก
     var vis = new Set(FP.displayMarkers(F.id).map(function (m) { return m.id; })), ns = new Set();
@@ -86,6 +86,12 @@ FP.setFocus = function (typeId) {
   renderTools(); FP.paint();
 };
 FP.clearFocus = function () { FP.setFocus(''); };
+/** แตะชนิด: เพิ่ม/เอาออกจากชุดที่แสดง (เลือกได้หลายชนิด) */
+FP.toggleFocus = function (typeId) {
+  var ids = FP.focusIds(S.focusType), i = ids.indexOf(typeId);
+  if (i >= 0) ids.splice(i, 1); else ids.push(typeId);
+  FP.setFocus(ids.join(','));
+};
 FP.markersWithType = function (floorId, typeId) {
   return FP.markersOf(floorId).filter(function (m) { return m.typeId === typeId || FP.innerItems(m).some(function (c) { return c.typeId === typeId; }); });
 };
@@ -186,8 +192,11 @@ function renderTools() {
     toolBtn('measure', 'ruler', 'วัดระยะ', 'วัดระยะ (M)'),
     canEdit() ? h('button', { class: 'btn', title: 'ตั้งสเกลแปลน', onclick: function () { FP.showRightTab('plan'); FP.setTool('calibrate'); } }, ico('target'), 'สเกล') : null));
 
-  p.appendChild(h('h4', { text: canEdit() ? (FP.isPhone && FP.isPhone() ? 'แตะชนิดอุปกรณ์ แล้วแตะบนแปลนเพื่อวาง' : 'คลิกชนิดอุปกรณ์ แล้วคลิกบนแปลนเพื่อวาง') : 'แตะชนิดอุปกรณ์เพื่อแสดงเฉพาะชนิดนั้นบนแปลน (ตู้ที่มีชนิดนั้นอยู่ภายในจะแสดงเป็นอุปกรณ์ชนิดนั้นแทน)' }));
-  if (!canEdit() && S.focusType) p.appendChild(h('button', { class: 'btn sm', style: { marginBottom: '8px' }, onclick: function () { FP.clearFocus(); } }, ico('x'), 'ล้างตัวกรอง (แสดงทั้งหมด)'));
+  p.appendChild(h('h4', { text: canEdit() ? (FP.isPhone && FP.isPhone() ? 'แตะชนิดอุปกรณ์ แล้วแตะบนแปลนเพื่อวาง' : 'คลิกชนิดอุปกรณ์ แล้วคลิกบนแปลนเพื่อวาง') : 'แตะชนิดอุปกรณ์เพื่อเลือกแสดงบนแปลน (เลือกได้หลายชนิด) • ตู้ที่มีชนิดที่เลือกอยู่ภายในจะแสดงเป็นอุปกรณ์ชนิดนั้นแทน แต่ถ้าเลือกชนิดตู้ด้วย (เช่น ตู้ Fire Hose) จะแสดงเป็นตู้อย่างเดียว' }));
+  if (!canEdit()) {
+    if (S.focusType) p.appendChild(h('button', { class: 'btn sm', style: { marginBottom: '8px' }, onclick: function () { FP.clearFocus(); } }, ico('x'), 'ล้างตัวกรอง (แสดงทั้งหมด)'));
+    p.appendChild(h('p', { class: 'muted small', style: { margin: '0 0 8px' }, text: S.focusType ? 'แสดงเฉพาะ ' + FP.focusIds(S.focusType).length + ' ชนิดที่เลือก • แตะชนิดเพิ่มเพื่อแสดงหลายชนิดพร้อมกัน แตะซ้ำเพื่อเอาออก' : 'แตะชนิดอุปกรณ์ด้านล่างเพื่อกรอง แตะหลายชนิดเพื่อแสดงพร้อมกันได้' }));
+  }
 
   S.cats.forEach(function (c) {
     var types = S.types.filter(function (t) { return t.category === c.id && t.active; });
@@ -200,9 +209,9 @@ function renderTools() {
       types.forEach(function (t) {
         var on = S.tool === 'place' && S.placeType === t.id;
         var tile = h('div', {
-          class: 'tile' + (on || (!canEdit() && S.focusType === t.id) ? ' on' : ''), title: t.name, dataset: { type: t.id }, role: 'button',
+          class: 'tile' + (on || (!canEdit() && FP.focusIds(S.focusType).indexOf(t.id) >= 0) ? ' on' : ''), title: t.name, dataset: { type: t.id }, role: 'button',
           onclick: function () {
-            if (!canEdit()) { FP.setFocus(S.focusType === t.id ? '' : t.id); return; }
+            if (!canEdit()) { FP.toggleFocus(t.id); return; }
             if (on) FP.setTool('select'); else FP.setTool('place', t.id); $('#left').classList.remove('open');
           }
         },
@@ -336,7 +345,7 @@ function renderProps() {
   var sel = Array.from(S.sel).map(function (id) { return S.byId.get(id); }).filter(Boolean);
   if (!sel.length) {
     p.appendChild(h('h4', { text: 'ยังไม่ได้เลือกจุดติดตั้ง' }));
-    p.appendChild(h('div', { class: 'muted', html: !canEdit() ? (FP.isPhone && FP.isPhone() ? '• แตะไอคอนบนแปลนเพื่อดูรายละเอียดและอุปกรณ์ภายใน<br>• แตะชนิดอุปกรณ์ในแท็บ "อุปกรณ์" ไม่ได้สำหรับผู้ชม — ใช้ปุ่มกรอบเพื่อเลือกหลายจุด<br>• ลากนิ้วเพื่อเลื่อน บีบสองนิ้วเพื่อซูม' : '• คลิกไอคอนบนแปลนเพื่อดูรายละเอียดและอุปกรณ์ภายใน<br>• ลากบนพื้นที่ว่างเพื่อเลือกหลายจุด<br>• คลิกชนิดอุปกรณ์ทางซ้ายเพื่อแสดงเฉพาะชนิดนั้น<br>• ล้อเมาส์ = ซูม, ลากด้วยคลิกขวา/Space = เลื่อนแปลน') : FP.isPhone && FP.isPhone() ? '• แตะชนิดอุปกรณ์ในแท็บ "อุปกรณ์" แล้วแตะบนแปลนเพื่อวาง<br>• แตะที่ไอคอนเพื่อเลือก • แตะค้างแล้วลากที่ไอคอนที่เลือกไว้เพื่อย้าย • แตะ 2 ครั้งเพื่อดูรายละเอียด<br>• ปุ่มกรอบ (เหนือปุ่มซูม) = เลือกหลายจุดด้วยการลาก<br>• ลากมุมสี่เหลี่ยมเล็กที่มุมล่างขวาเพื่อปรับขนาด<br>• ลากนิ้วเดียวเพื่อเลื่อนแปลน • บีบสองนิ้วหรือแตะ 2 ครั้งที่พื้นที่ว่างเพื่อซูม' : '• คลิกชนิดอุปกรณ์ทางซ้าย แล้วคลิกบนแปลนเพื่อวาง<br>• คลิกที่ไอคอนเพื่อเลือก/ลากย้าย  •  ลากบนพื้นที่ว่างเพื่อเลือกหลายจุด<br>• ลากมุมสี่เหลี่ยมเล็กที่มุมล่างขวาเพื่อปรับขนาด<br>• <span class="kbd">Space</span>+ลาก หรือคลิกขวาลาก = เลื่อนแปลน, ล้อเมาส์ = ซูม' }));
+    p.appendChild(h('div', { class: 'muted', html: !canEdit() ? (FP.isPhone && FP.isPhone() ? '• แตะไอคอนบนแปลนเพื่อดูรายละเอียดและอุปกรณ์ภายใน<br>• แตะชนิดอุปกรณ์ในแท็บ "อุปกรณ์" ไม่ได้สำหรับผู้ชม — ใช้ปุ่มกรอบเพื่อเลือกหลายจุด<br>• ลากนิ้วเพื่อเลื่อน บีบสองนิ้วเพื่อซูม' : '• คลิกไอคอนบนแปลนเพื่อดูรายละเอียดและอุปกรณ์ภายใน<br>• ลากบนพื้นที่ว่างเพื่อเลือกหลายจุด<br>• คลิกชนิดอุปกรณ์ทางซ้ายเพื่อแสดงเฉพาะชนิดนั้น (คลิกหลายชนิดเพื่อแสดงพร้อมกัน)<br>• ล้อเมาส์ = ซูม, ลากด้วยคลิกขวา/Space = เลื่อนแปลน') : FP.isPhone && FP.isPhone() ? '• แตะชนิดอุปกรณ์ในแท็บ "อุปกรณ์" แล้วแตะบนแปลนเพื่อวาง<br>• แตะที่ไอคอนเพื่อเลือก • แตะค้างแล้วลากที่ไอคอนที่เลือกไว้เพื่อย้าย • แตะ 2 ครั้งเพื่อดูรายละเอียด<br>• ปุ่มกรอบ (เหนือปุ่มซูม) = เลือกหลายจุดด้วยการลาก<br>• ลากมุมสี่เหลี่ยมเล็กที่มุมล่างขวาเพื่อปรับขนาด<br>• ลากนิ้วเดียวเพื่อเลื่อนแปลน • บีบสองนิ้วหรือแตะ 2 ครั้งที่พื้นที่ว่างเพื่อซูม' : '• คลิกชนิดอุปกรณ์ทางซ้าย แล้วคลิกบนแปลนเพื่อวาง<br>• คลิกที่ไอคอนเพื่อเลือก/ลากย้าย  •  ลากบนพื้นที่ว่างเพื่อเลือกหลายจุด<br>• ลากมุมสี่เหลี่ยมเล็กที่มุมล่างขวาเพื่อปรับขนาด<br>• <span class="kbd">Space</span>+ลาก หรือคลิกขวาลาก = เลื่อนแปลน, ล้อเมาส์ = ซูม' }));
     if (F) {
       var ms = FP.markersOf(F.id);
       p.appendChild(h('h4', { text: 'ชั้นนี้' }));

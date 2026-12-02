@@ -313,17 +313,35 @@ function curFloor() { return S.floors.find(function (f) { return f.id === S.cur;
 function typeById(id) { return S.types.find(function (t) { return t.id === id; }) || null; }
 function catById(id) { return S.cats.find(function (c) { return c.id === id; }) || null; }
 function markersOf(floorId) { return S.markers.filter(function (m) { return m.floorId === floorId; }); }
-/** รายการที่ต้อง "แสดง" บนแปลน: ปกติ = ทุกจุด · ผู้ชมเลือกแสดงเฉพาะชนิด (S.focusType) = ซ่อนชนิดอื่น
- *  และตู้ที่มีชนิดนั้นอยู่ภายใน (เช่น ตู้ Fire Hose + ถังดับเพลิง) จะแสดงเป็นอุปกรณ์ชนิดนั้นแทนตัวตู้ (id/พิกัดเดิม) */
+/** รายการชนิดที่เลือกกรอง: รับสตริง "id1,id2" หรืออาร์เรย์ → อาร์เรย์ id (ไม่ซ้ำ) */
+function focusIds(ft) {
+  var a = Array.isArray(ft) ? ft : (ft ? String(ft).split(',') : []), seen = {}, out = [];
+  a.forEach(function (x) { x = String(x || '').trim(); if (x && !seen[x]) { seen[x] = 1; out.push(x); } });
+  return out;
+}
+FP.focusIds = focusIds;
+/** ชื่อชนิดที่กรอง (คั่นด้วย ", ") */
+function focusNames(ft) { return focusIds(ft).map(function (id) { var t = typeById(id); return t ? t.name : ''; }).filter(Boolean).join(', '); }
+FP.focusNames = focusNames;
+/** รายการที่ต้อง "แสดง" บนแปลน: ปกติ = ทุกจุด · ผู้ชมเลือกแสดงเฉพาะชนิด (S.focusType, เลือกได้หลายชนิด) = ซ่อนชนิดอื่น
+ *  - จุดที่เป็นชนิดที่เลือก แสดงตามปกติ (ตู้ Fire Hose ที่ถูกเลือก = แสดงเป็นตู้อย่างเดียว ไม่แยกถังดับเพลิงภายในซ้ำ)
+ *  - ตู้ชนิดที่ "ไม่ได้เลือก" แต่มีชนิดที่เลือกอยู่ภายใน จะแสดงเป็นอุปกรณ์ชนิดนั้นแทนตัวตู้ (id/พิกัดเดิม, ป้าย ×จำนวน);
+ *    ถ้ามีหลายชนิดที่เลือกอยู่ภายในตู้เดียว จะวางไอคอนเรียงข้างกัน */
 function displayMarkers(floorId, focus) {   // focus: ไม่ส่ง = ใช้ตัวกรองบนหน้าจอ ; ส่งค่า (รวม '') = ใช้ค่านั้น (ใช้ตอนส่งออก)
-  var list = markersOf(floorId), ft = focus === undefined ? S.focusType : focus;
-  if (!ft) return list;
+  var list = markersOf(floorId), ids = focusIds(focus === undefined ? S.focusType : focus);
+  if (!ids.length) return list;
+  var want = {}; ids.forEach(function (id) { want[id] = 1; });
   var out = [];
   list.forEach(function (m) {
-    if (m.typeId === ft) { out.push(m); return; }
-    var q = 0;
-    (FP.innerItems ? FP.innerItems(m) : []).forEach(function (c) { if (c.typeId === ft) q += c.qty; });
-    if (q > 0) out.push(Object.assign({}, m, { typeId: ft, size: typeSize(m), angle: 0, color: '', labelColor: '', frame: '', hideLabel: '', contents: null, _virt: true, _qty: q, _from: m.typeId }));
+    if (want[m.typeId]) { out.push(m); return; }
+    var q = {}, n = 0;
+    (FP.innerItems ? FP.innerItems(m) : []).forEach(function (c) { if (want[c.typeId]) { if (!q[c.typeId]) n++; q[c.typeId] = (q[c.typeId] || 0) + c.qty; } });
+    if (!n) return;
+    var slot = 0;
+    ids.forEach(function (id) {   // เรียงตามลำดับที่ผู้ใช้เลือก
+      if (!q[id]) return;
+      out.push(Object.assign({}, m, { typeId: id, size: typeSize(m), angle: 0, color: '', labelColor: '', frame: '', hideLabel: '', contents: null, _virt: true, _qty: q[id], _from: m.typeId, _slot: slot++, _slots: n }));
+    });
   });
   return out;
 }
@@ -361,6 +379,7 @@ function markerBox(m, g, v, F) {
   var w, hh;
   if (iw >= ih) { w = sz; hh = sz * ih / iw; } else { hh = sz; w = sz * iw / ih; }
   var pad = Math.max(2, sz * 0.09);
+  if (m._slots > 1) p = { x: p.x + ((m._slot || 0) - (m._slots - 1) / 2) * (w + pad * 2 + Math.max(2, sz * 0.12)), y: p.y };   // หลายชนิดในตู้เดียว: เรียงข้างกันบนหน้าจอ
   return { cx: p.x, cy: p.y, w: w, h: hh, s: sz, pad: pad, t: t, ic: ic };
 }
 
@@ -1336,7 +1355,7 @@ function updateHud() {
     hud.dataset.tip = hk;
     hud.innerHTML = '';
     if (tip) hud.appendChild(h('span', { class: 'chip tip', text: tip }));
-    if (S.focusType) { var ftt = typeById(S.focusType); hud.appendChild(h('button', { type: 'button', class: 'chip act', onclick: function () { FP.clearFocus(); } }, h('span', { text: (S.phone ? 'กรอง: ' : 'แสดงเฉพาะ: ') + (ftt ? ftt.name : '') }), h('b', { text: S.phone ? '✕' : 'ล้าง ✕' }))); }
+    if (S.focusType) { var fids = focusIds(S.focusType), fnm = fids.length > 2 ? fids.slice(0, 2).map(function (id) { var t0 = typeById(id); return t0 ? t0.name : ''; }).join(', ') + ' +' + (fids.length - 2) : focusNames(S.focusType); hud.appendChild(h('button', { type: 'button', class: 'chip act', onclick: function () { FP.clearFocus(); } }, h('span', { text: (S.phone ? 'กรอง: ' : 'แสดงเฉพาะ: ') + fnm }), h('b', { text: S.phone ? '✕' : 'ล้าง ✕' }))); }
     if (S.phone && S.tool !== 'select') hud.appendChild(h('button', { type: 'button', class: 'chip act', onclick: function () { S.bandMode = false; setTool('select'); } }, S.phone ? 'ยกเลิก ✕' : 'เสร็จ / ยกเลิก'));
   }
 }
