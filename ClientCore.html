@@ -483,8 +483,8 @@ FP.frameHidden = frameHidden; FP.frameColor = frameColor; FP.labelColor = labelC
 /* ------------------------------------------------------------------
  * วาด marker แบบ 4 รอบ เพื่อไม่ให้กรอบ/ป้ายซ้อนทับเมื่อวางชิดกัน
  *   1) กรอบ (plate)  2) ไอคอน+ป้ายสถานะ  3) ข้อความรหัส/ชื่อ  4) เส้นเลือก
- * - กรอบของอุปกรณ์ชนิดเดียวกัน(สีเดียวกัน)ที่ซ้อนกัน → รวมเป็นกรอบเดียว (วาดเส้นเฉพาะขอบนอก)
- * - กรอบต่างชนิด/คนละสี/ถูกถอด ที่ซ้อนกัน → ตัดแบ่งกึ่งกลาง เว้นช่องว่างเล็กน้อย
+ * - กรอบที่ซ้อนกันของอุปกรณ์ชนิดเดียวกัน หรือถังดับเพลิงด้วยกัน (ไม่ว่าชนิดเดียวกันหรือต่างชนิด) สีกรอบเดียวกัน → รวมเป็นกรอบเดียว (วาดเส้นเฉพาะขอบนอก)
+ * - ชนิดอื่นที่ต่างกัน/คนละสี/ถูกถอด ที่ซ้อนกัน → ตัดแบ่งกึ่งกลาง เว้นช่องว่างเล็กน้อย
  * - ข้อความที่จะทับกัน/ทับอุปกรณ์อื่น → ย้ายไปใต้/บน/ขวา/ซ้าย ตามที่ว่าง
  * ------------------------------------------------------------------ */
 var PLATE_GAP = 2, GRID_CELL = 160;
@@ -529,7 +529,7 @@ function layoutPlates(items) {
     grid.near(a.r).forEach(function (b) {
       if (b === a || done.has(b)) return;
       if (!rectsHit(a.r, b.r)) return;
-      if (a.col === b.col && a.m.typeId === b.m.typeId && !a.removed && !b.removed) { a.merge.push(b); b.merge.push(a); return; }   // ชนิดและสีเดียวกัน → กรอบเดียว
+      if (a.col === b.col && !a.removed && !b.removed && (a.m.typeId === b.m.typeId || (a.b.t.category === 'ext' && b.b.t.category === 'ext'))) { a.merge.push(b); b.merge.push(a); return; }   // ชนิดเดียวกัน หรือเป็นถังดับเพลิงด้วยกัน (สีกรอบเดียวกัน) → รวมเป็นกรอบเดียว
       var ox = Math.min(a.r.x1, b.r.x1) - Math.max(a.r.x0, b.r.x0), oy = Math.min(a.r.y1, b.r.y1) - Math.max(a.r.y0, b.r.y0);
       // แกนที่ตัด = แกนที่ศูนย์กลางห่างกันมากกว่า (เทียบกับขนาด) → ตัดตามทิศที่อุปกรณ์วางเรียงกันจริง
       var ax = Math.abs(a.x - b.x) / (a.hx + b.hx + 1e-6) >= Math.abs(a.y - b.y) / (a.hy + b.hy + 1e-6);
@@ -617,7 +617,7 @@ function layoutLabels(ctx, items, o, grid) {
     if (labelHidden(m, b.t)) return;
     var lines = [];
     if ((lm === 'code' || lm === 'both') && m.code) lines.push(m.code);
-    if ((lm === 'label' || lm === 'both') && m.label) lines.push(m.label);
+    if ((lm === 'label' || lm === 'both') && m.label && !calloutOn(it, o)) lines.push(m.label);
     var fs = clamp(b.s * 0.3, 0, 46);
     if (!lines.length || fs < 6.5) return;
     ctx.save(); ctx.font = '600 ' + fs + 'px ' + TH_FONT;
@@ -664,6 +664,98 @@ function drawSelection(ctx, it, o) {
   ctx.restore();
 }
 
+/* ------------------------------------------------------------------
+ * Callout (สำหรับพิมพ์/ส่งออก): แสดง "ชื่อ / คำอธิบายตำแหน่ง" เป็นกล่องข้อความมีเส้นชี้ไปที่จุด
+ *   o.callout = { scope: 'all' | 'ext' }  (ext = เฉพาะถังดับเพลิง)  ·  o.bounds = พื้นที่แปลนที่วางกล่องได้
+ * - จุดที่กรอบรวมกัน (ถังคู่) และมีข้อความเหมือนกัน → ใช้กล่องเดียว มีเส้นชี้ไปทุกถัง
+ * - หาตำแหน่งกล่องที่ไม่ทับไอคอน/กรอบ/ข้อความรหัส/กล่องอื่น และอยู่ในขอบแปลน
+ * ------------------------------------------------------------------ */
+function calloutOn(it, o) {
+  return !!(o.callout && String(it.m.label || '').trim() && (o.callout.scope !== 'ext' || (it.b.t && it.b.t.category === 'ext')));
+}
+function wrapText(ctx, text, maxW, maxLines) {
+  var lines = [], cur = '', lastSp = -1;
+  for (var i = 0; i < text.length; i++) {
+    var ch = text.charAt(i);
+    if (ch === ' ') lastSp = cur.length;
+    cur += ch;
+    if (ctx.measureText(cur).width > maxW && cur.length > 1) {
+      var cut = lastSp > 0 ? lastSp : cur.length - 1;
+      lines.push(cur.slice(0, cut).trim()); cur = cur.slice(cut).replace(/^\s+/, ''); lastSp = -1;
+      if (lines.length === maxLines) { cur = ''; lines[maxLines - 1] += '…'; break; }
+    }
+  }
+  if (cur.trim() && lines.length < maxLines) lines.push(cur.trim());
+  else if (cur.trim() && lines.length === maxLines && lines[maxLines - 1].slice(-1) !== '…') lines[maxLines - 1] += '…';
+  return lines.filter(Boolean);
+}
+function areaHit(a, b) { var w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0); return w > 0 && h > 0 ? w * h : 0; }
+function layoutCallouts(ctx, items, o) {
+  var bd = o.bounds || { x0: 0, y0: 0, x1: o.width, y1: o.height };
+  var tg = items.filter(function (it) { return calloutOn(it, o); });
+  if (!tg.length) return [];
+  var gseen = new Set(), groups = [];
+  tg.sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); });
+  tg.forEach(function (it) {
+    if (gseen.has(it)) return;
+    var key = String(it.m.label).trim(), g = [it], stack = [it]; gseen.add(it);
+    while (stack.length) { var c = stack.pop(); c.merge.forEach(function (n) { if (!gseen.has(n) && calloutOn(n, o) && String(n.m.label).trim() === key) { gseen.add(n); g.push(n); stack.push(n); } }); }
+    groups.push({ text: key, its: g });
+  });
+  var obst = [];
+  items.forEach(function (it) {
+    obst.push({ x0: it.px, y0: it.py, x1: it.px + it.pw, y1: it.py + it.ph, own: it, plate: true });
+    if (it.lab) obst.push({ x0: it.lab.rc.x0, y0: it.lab.rc.y0, x1: it.lab.rc.x1, y1: it.lab.rc.y1, own: it });
+  });
+  var placed = [];
+  groups.forEach(function (gp) {
+    var f = gp.its[0], fs = clamp(f.b.s * 0.28, 9, 40), pad = fs * 0.42, lineH = fs * 1.22;
+    ctx.save(); ctx.font = '600 ' + fs + 'px ' + TH_FONT;
+    var lines = wrapText(ctx, gp.text, fs * 13, 3), tw = 0; lines.forEach(function (l) { tw = Math.max(tw, ctx.measureText(l).width); }); ctx.restore();
+    var w = tw + pad * 2, h = lines.length * lineH + pad * 2;
+    var A = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 }; gp.its.forEach(function (it) { A.x0 = Math.min(A.x0, it.px); A.y0 = Math.min(A.y0, it.py); A.x1 = Math.max(A.x1, it.px + it.pw); A.y1 = Math.max(A.y1, it.py + it.ph); });
+    var cx = (A.x0 + A.x1) / 2, cy = (A.y0 + A.y1) / 2, best = null;
+    var gaps = [fs * 0.9, fs * 2.2, fs * 4, fs * 7, fs * 11, fs * 16];
+    for (var gi = 0; gi < gaps.length; gi++) {
+      var g = gaps[gi], d = g * 0.7;
+      var cands = [[cx - w / 2, A.y0 - g - h], [A.x1 + g, cy - h / 2], [A.x0 - g - w, cy - h / 2], [cx - w / 2, A.y1 + g],
+        [A.x1 + d, A.y0 - d - h], [A.x0 - d - w, A.y0 - d - h], [A.x1 + d, A.y1 + d], [A.x0 - d - w, A.y1 + d]];
+      for (var ci = 0; ci < cands.length; ci++) {
+        var r = { x0: cands[ci][0], y0: cands[ci][1], x1: cands[ci][0] + w, y1: cands[ci][1] + h }, pen = 0;
+        if (r.x0 < bd.x0) pen += (bd.x0 - r.x0) * h * 8; if (r.y0 < bd.y0) pen += (bd.y0 - r.y0) * w * 8;
+        if (r.x1 > bd.x1) pen += (r.x1 - bd.x1) * h * 8; if (r.y1 > bd.y1) pen += (r.y1 - bd.y1) * w * 8;
+        obst.forEach(function (ob) { if (ob.plate && gp.its.indexOf(ob.own) >= 0) return; pen += areaHit(r, ob) * 4; });
+        placed.forEach(function (pl) { pen += areaHit(r, pl) * 6; });
+        var sc = pen + gi * 40 + ci * 3;
+        if (!best || sc < best.sc) best = { sc: sc, r: r };
+        if (pen === 0 && best.sc === sc) { gi = gaps.length; break; }
+      }
+    }
+    placed.push(best.r);
+    gp.box = best.r; gp.lines = lines; gp.fs = fs; gp.pad = pad; gp.lineH = lineH;
+  });
+  return groups;
+}
+function drawCallouts(ctx, groups) {
+  groups.forEach(function (gp) {
+    var r = gp.box, col = gp.its[0].col || '#374151', lw = Math.max(1, gp.fs * 0.09);
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    gp.its.forEach(function (it) {   // เส้นชี้: จากกล่อง → ขอบกรอบของแต่ละถัง
+      var tx = it.x, ty = it.y, ax = Math.max(r.x0, Math.min(tx, r.x1)), ay = Math.max(r.y0, Math.min(ty, r.y1));
+      var dx = tx - ax, dy = ty - ay, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+      var hw = it.pw / 2, hh = it.ph / 2, tt = Math.min(ux ? hw / Math.abs(ux) : 1e9, uy ? hh / Math.abs(uy) : 1e9);   // ออกจากกรอบ
+      var ex = tx - ux * Math.min(tt, L), ey = ty - uy * Math.min(tt, L);
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.stroke();
+      ctx.beginPath(); ctx.arc(ex, ey, Math.max(2, gp.fs * 0.16), 0, 7); ctx.fillStyle = col; ctx.fill();
+    });
+    ctx.beginPath(); rrPath(ctx, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, gp.fs * 0.3);
+    ctx.fillStyle = 'rgba(255,255,255,.97)'; ctx.fill(); ctx.lineWidth = Math.max(1.2, gp.fs * 0.1); ctx.strokeStyle = col; ctx.stroke();
+    ctx.font = '600 ' + gp.fs + 'px ' + TH_FONT; ctx.fillStyle = '#111827'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    gp.lines.forEach(function (ln, i) { ctx.fillText(ln, r.x0 + gp.pad, r.y0 + gp.pad + i * gp.lineH); });
+    ctx.restore();
+  });
+}
+
 function drawMarkers(ctx, order, o) {
   var items = buildItems(order, o);
   var grid = new Grid();
@@ -673,6 +765,7 @@ function drawMarkers(ctx, order, o) {
   items.forEach(function (it) { drawIcon(ctx, it, o); });
   layoutLabels(ctx, items, o, grid);
   items.forEach(function (it) { drawLabel(ctx, it); });
+  if (o.callout) { var cgs = layoutCallouts(ctx, items, o); if (window.__fpProbeCo) { try { window.__fpProbeCo(cgs, items); } catch (e) { } } drawCallouts(ctx, cgs); }
   items.forEach(function (it) { drawSelection(ctx, it, o); });
   if (window.__fpProbe) { try { window.__fpProbe(items); } catch (e) { } }
 }

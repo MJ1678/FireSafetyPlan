@@ -351,7 +351,9 @@ function renderProps() {
       p.appendChild(h('h4', { text: 'ชั้นนี้' }));
       var cats = S.cats.map(function (c) { return { c: c, n: ms.filter(function (m) { var t = FP.typeById(m.typeId); return t && t.category === c.id; }).length }; });
       p.appendChild(h('div', { class: 'kpis' }, cats.map(function (x) { return h('div', { class: 'kpi' }, h('b', { text: x.n, style: { color: x.c.color } }), h('span', { text: x.c.name })); })));
-      if (canEdit() && ms.length) p.appendChild(h('button', { class: 'btn', onclick: function () { S.sel = new Set(ms.map(function (m) { return m.id; })); FP.emit('selection'); FP.paint(); } }, 'เลือกทั้งหมดในชั้นนี้'));
+      if (canEdit() && ms.length) p.appendChild(h('div', { class: 'row wrap' },
+        h('button', { class: 'btn', onclick: function () { S.sel = new Set(ms.map(function (m) { return m.id; })); FP.emit('selection'); FP.paint(); } }, 'เลือกทั้งหมดในชั้นนี้'),
+        h('button', { class: 'btn', id: 'btnLabelEdit', title: 'ตารางแก้ชื่อ / คำอธิบายตำแหน่ง ของหลายจุดพร้อมกัน', onclick: function () { FP.openLabelEditor('floor'); } }, ico('edit'), 'แก้ชื่อ/ตำแหน่งหลายรายการ…')));
     }
     return;
   }
@@ -412,6 +414,11 @@ function renderProps() {
     p.appendChild(fieldRow('รหัส', h('input', { type: 'text', id: 'pf_code', value: m0.code, disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { code: e.target.value.trim() }); }); } })));
     p.appendChild(fieldRow('ชื่อ / คำอธิบายตำแหน่ง', h('input', { type: 'text', id: 'pf_label', value: m0.label, placeholder: 'เช่น หน้าลิฟต์โถง B', disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { label: e.target.value.trim() }); }); } })));
   }
+  if (!one) {   // หลายจุด: ใส่ข้อความเดียวกันให้ทุกจุด (หรือเปิดตารางเพื่อแก้แยกทีละจุด)
+    var lc = common(sel, 'label');
+    p.appendChild(fieldRow('ชื่อ / คำอธิบายตำแหน่ง (ใส่เหมือนกันทุกจุดที่เลือก)', h('input', { type: 'text', id: 'pf_label', value: lc === undefined ? '' : lc, placeholder: lc === undefined ? 'ต่างกันแต่ละจุด — พิมพ์เพื่อเขียนทับทั้งหมด' : '', disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { label: e.target.value.trim() }); }); } })));
+  }
+  if (!dis) p.appendChild(h('div', { class: 'row', style: { margin: '2px 0 8px' } }, h('button', { class: 'btn sm', id: 'pf_labeledit', type: 'button', title: 'ตารางแก้ชื่อ / คำอธิบายตำแหน่ง แยกทีละจุด', onclick: function () { FP.openLabelEditor(one ? 'floor' : 'sel'); } }, ico('edit'), one ? 'แก้ชื่อ/ตำแหน่งหลายรายการ…' : 'แก้ชื่อ/ตำแหน่งแยกทีละจุด…')));
   var st = h('select', { id: 'pf_status', disabled: dis, onchange: function (e) { FP.patchMarkers(ids, { status: e.target.value }); } });
   if (common(sel, 'status') === undefined) st.appendChild(h('option', { value: '', text: '(ต่างกัน)' }));
   Object.keys(STATUS).forEach(function (k) { st.appendChild(h('option', { value: k, text: STATUS[k].label })); });

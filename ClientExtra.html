@@ -229,5 +229,126 @@ FP.colorField = function (value, fallback, onChange, o) {
   var chips = h('div', { class: 'swatches' }, sw.map(function (c) { return h('button', { type: 'button', class: 'sw', style: { background: c }, title: c, disabled: !!o.disabled, onclick: function () { input.value = c; tag.textContent = c; onChange(c); } }); }));
   return h('div', { class: 'colorfield' }, h('div', { class: 'row' }, input, tag, h('div', { class: 'spacer' }), reset), chips);
 };
+
+/* ---------------------------------------------------------------------------------
+ *  แก้ไข "ชื่อ / คำอธิบายตำแหน่ง" หลายรายการพร้อมกัน (ตาราง: หนึ่งแถวต่อหนึ่งจุด)
+ *  - ขอบเขต: ที่เลือกอยู่ / ชั้นนี้ / ทุกชั้น · กรองตามหมวด/ชนิด · ค้นหา · เฉพาะที่ยังว่าง
+ *  - เติมข้อความเดียวกัน · ค้นหา→แทนที่ · วางหลายบรรทัด (เช่น จาก Excel) เพื่อเติมลงมาทีละแถว
+ *  - บันทึกครั้งเดียว = ย้อนกลับ (Ctrl+Z) ได้ในครั้งเดียว
+ * ------------------------------------------------------------------------------- */
+FP.openLabelEditor = function (scope) {
+  if (!FP.canEdit()) { toast('บัญชีนี้เป็นผู้ดูอย่างเดียว', 'err'); return; }
+  var F = FP.curFloor(), nSel = S.sel.size;
+  var scopeSel = h('select', { id: 'le_scope' },
+    nSel ? h('option', { value: 'sel', text: 'ที่เลือกอยู่ (' + nSel + ' จุด)' }) : null,
+    F ? h('option', { value: 'floor', text: 'ทุกจุดในชั้นนี้ (' + F.name + ')' }) : null,
+    h('option', { value: 'all', text: 'ทุกชั้น' }));
+  scopeSel.value = scope || (nSel > 1 ? 'sel' : 'floor'); if (!scopeSel.value) scopeSel.value = 'all';
+  var typeSel = h('select', { id: 'le_type' });
+  var search = h('input', { type: 'search', id: 'le_search', placeholder: 'ค้นหารหัส/ข้อความ' });
+  var emptyOnly = h('input', { type: 'checkbox', id: 'le_empty' });
+  var tbody = h('tbody'), cnt = h('span', { class: 'muted small' }), chg = h('span', { class: 'small' });
+  var rows = [];
+  function floorName(id) { var f = S.floors.filter(function (x) { return x.id === id; })[0]; return f ? f.name : ''; }
+  function build() {
+    var list = S.markers.filter(function (m) {
+      if (scopeSel.value === 'sel') return S.sel.has(m.id);
+      if (scopeSel.value === 'floor') return F && m.floorId === F.id;
+      return true;
+    });
+    var fo = {}; S.floors.forEach(function (f, i) { fo[f.id] = i; });
+    list.sort(function (a, b) { return ((fo[a.floorId] || 0) - (fo[b.floorId] || 0)) || String(a.code).localeCompare(String(b.code), 'th', { numeric: true }); });
+    var old = {}; rows.forEach(function (r) { old[r.m.id] = r.val; });
+    rows = list.map(function (m) { var o = String(m.label || ''); return { m: m, orig: o, val: old[m.id] !== undefined ? old[m.id] : o }; });
+    var seen = {}, opts = [h('option', { value: '', text: 'ทุกชนิด' })];
+    S.cats.forEach(function (c) {
+      var ts = S.types.filter(function (t) { return t.category === c.id && rows.some(function (r) { return r.m.typeId === t.id; }); });
+      if (!ts.length) return;
+      opts.push(h('option', { value: 'c:' + c.id, text: 'หมวด: ' + c.name + ' (ทั้งหมด)' }));
+      ts.forEach(function (t) { opts.push(h('option', { value: 't:' + t.id, text: '   ' + t.name })); });
+    });
+    var cur = typeSel.value; typeSel.innerHTML = ''; opts.forEach(function (o) { typeSel.appendChild(o); });
+    typeSel.value = cur; if (typeSel.value !== cur) typeSel.value = '';
+  }
+  function visible() {
+    var tv = typeSel.value, q = search.value.trim().toLowerCase();
+    return rows.filter(function (r) {
+      var t = FP.typeById(r.m.typeId);
+      if (tv.slice(0, 2) === 'c:' && (!t || t.category !== tv.slice(2))) return false;
+      if (tv.slice(0, 2) === 't:' && r.m.typeId !== tv.slice(2)) return false;
+      if (emptyOnly.checked && String(r.val).trim()) return false;
+      if (q && (String(r.m.code).toLowerCase().indexOf(q) < 0 && String(r.val).toLowerCase().indexOf(q) < 0)) return false;
+      return true;
+    });
+  }
+  function counts() {
+    var n = rows.filter(function (r) { return r.val.trim() !== r.orig.trim(); }).length;
+    chg.textContent = n ? 'แก้ไขแล้ว ' + n + ' จุด (ยังไม่บันทึก)' : 'ยังไม่มีการแก้ไข';
+    chg.style.color = n ? 'var(--accent, #2563eb)' : '';
+    if (saveBtn) { saveBtn.disabled = !n; saveBtn.textContent = n ? 'บันทึก ' + n + ' จุด' : 'บันทึก'; }
+    return n;
+  }
+  var showFloor = function () { return scopeSel.value === 'all'; };
+  function paint() {
+    var vis = visible(); tbody.innerHTML = '';
+    cnt.textContent = 'แสดง ' + vis.length + ' จาก ' + rows.length + ' จุด';
+    vis.forEach(function (r, i) {
+      var t = FP.typeById(r.m.typeId), inp = h('input', { type: 'text', value: r.val, class: 'le-in', placeholder: '—', 'data-i': i });
+      var tr = h('tr', { class: r.val.trim() !== r.orig.trim() ? 'chg' : '' },
+        h('td', { class: 'muted', text: String(i + 1) }),
+        h('td', null, h('b', { text: r.m.code || '(ไม่มีรหัส)' })),
+        h('td', { class: 'small', text: t ? t.name : '' }),
+        showFloor() ? h('td', { class: 'small muted', text: floorName(r.m.floorId) }) : null,
+        h('td', null, inp));
+      inp.oninput = function () { r.val = inp.value; tr.classList.toggle('chg', r.val.trim() !== r.orig.trim()); counts(); };
+      inp.onkeydown = function (e) {
+        var k = e.key; if (k !== 'Enter' && k !== 'ArrowDown' && k !== 'ArrowUp') return;
+        var nx = tbody.querySelector('input[data-i="' + (i + (k === 'ArrowUp' ? -1 : 1)) + '"]'); if (nx) { e.preventDefault(); nx.focus(); nx.select(); }
+      };
+      inp.onpaste = function (e) {   // วางหลายบรรทัด (เช่น คอลัมน์จาก Excel) → เติมลงมาทีละแถวตามลำดับที่แสดง
+        var txt = (e.clipboardData || window.clipboardData).getData('text') || '';
+        var lines = txt.replace(/\r/g, '').split('\n'); while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+        if (lines.length < 2) return;
+        e.preventDefault();
+        lines.forEach(function (ln, k) { var rr = vis[i + k]; if (rr) rr.val = ln.replace(/\t+/g, ' ').trim(); });
+        toast('วาง ' + Math.min(lines.length, vis.length - i) + ' บรรทัด', 'ok'); paint();
+      };
+      tbody.appendChild(tr);
+    });
+    counts();
+  }
+  var fillIn = h('input', { type: 'text', id: 'le_fill', placeholder: 'ข้อความ เช่น หน้าลิฟต์โถง B' });
+  var fI = h('input', { type: 'text', id: 'le_find', placeholder: 'ค้นหา' }), rI = h('input', { type: 'text', id: 'le_repl', placeholder: 'แทนที่ด้วย' });
+  var saveBtn = null;
+  var tools = h('div', { class: 'le-tools' },
+    h('div', { class: 'row wrap' }, fillIn,
+      h('button', { class: 'btn sm', id: 'le_fillbtn', type: 'button', onclick: function () { var v = fillIn.value.trim(); var vis = visible(); if (!vis.length) return; vis.forEach(function (r) { r.val = v; }); paint(); } }, 'ใส่ให้ทุกแถวที่แสดง'),
+      h('button', { class: 'btn sm', type: 'button', onclick: function () { visible().forEach(function (r) { r.val = ''; }); paint(); } }, 'ล้างที่แสดง')),
+    h('div', { class: 'row wrap', style: { marginTop: '6px' } }, fI, rI,
+      h('button', { class: 'btn sm', id: 'le_replbtn', type: 'button', onclick: function () { var a = fI.value; if (!a) return; var n = 0; visible().forEach(function (r) { if (r.val.indexOf(a) >= 0) { r.val = r.val.split(a).join(rI.value); n++; } }); toast('แทนที่ ' + n + ' จุด', n ? 'ok' : ''); paint(); } }, 'ค้นหา → แทนที่'),
+      h('button', { class: 'btn sm', id: 'le_prefbtn', type: 'button', title: 'ต่อท้ายข้อความในช่อง "แทนที่ด้วย" ให้ทุกแถวที่แสดง', onclick: function () { var a = rI.value; if (!a) return; visible().forEach(function (r) { r.val = (r.val ? r.val + ' ' : '') + a; }); paint(); } }, 'ต่อท้าย')));
+  var head = h('tr', null, h('th', { text: '#' }), h('th', { text: 'รหัส' }), h('th', { text: 'ชนิด' }), h('th', { class: 'le-fl', text: 'ชั้น' }), h('th', { text: 'ชื่อ / คำอธิบายตำแหน่ง' }));
+  var thead = h('thead', null, head);
+  function fixHead() { head.children[3].style.display = showFloor() ? '' : 'none'; }
+  var body = h('div', null,
+    h('div', { class: 'row wrap', style: { marginBottom: '8px' } }, scopeSel, typeSel, search, h('label', { class: 'row small' }, emptyOnly, 'เฉพาะที่ยังไม่ระบุ')),
+    tools,
+    h('div', { class: 'row', style: { margin: '8px 0 4px' } }, cnt, h('div', { class: 'spacer' }), chg),
+    h('div', { class: 'le-wrap' }, h('table', { class: 'le-t' }, thead, tbody)),
+    h('p', { class: 'muted small', style: { margin: '6px 0 0' }, text: 'พิมพ์แก้ในช่องได้เลย (Enter / ↑ ↓ เลื่อนแถว) • วางหลายบรรทัดจาก Excel ลงช่องใดก็ได้ ระบบจะเติมลงมาทีละแถวตามลำดับที่แสดง • บันทึกครั้งเดียว ย้อนกลับได้ด้วย Ctrl+Z' }));
+  scopeSel.onchange = function () { build(); fixHead(); paint(); };
+  typeSel.onchange = emptyOnly.onchange = paint; search.oninput = paint;
+  var m = FP.modal({ title: 'แก้ไขชื่อ / คำอธิบายตำแหน่ง หลายรายการ', width: 900, sticky: true, body: body, actions: [
+    { label: 'ยกเลิก' },
+    { label: 'บันทึก', kind: 'pri', onClick: function () {
+      var map = {}, n = 0; rows.forEach(function (r) { if (r.val.trim() !== r.orig.trim()) { map[r.m.id] = r.val.trim(); n++; } });
+      if (!n) return false;
+      FP.patchMarkers(Object.keys(map), function (mm) { return { label: map[mm.id] }; });
+      toast('บันทึกตำแหน่ง ' + n + ' จุดแล้ว', 'ok');
+    } }] });
+  saveBtn = m.foot.querySelectorAll('button')[1]; saveBtn.id = 'le_save';
+  build(); fixHead(); paint();
+  return m;
+};
 })();
 </script>
