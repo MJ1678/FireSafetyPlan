@@ -1,5 +1,5 @@
 ---
-title: Fire Safety Plan Manager
+title: Fire Safety Plan Manager - About
 ---
 
 # Fire Safety Plan Manager
