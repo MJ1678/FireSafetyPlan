@@ -1333,6 +1333,8 @@ function finishBoot(d) {
 /** เริ่มเซสชัน: ลิงก์ผู้ชม (?s=) → ใช้โทเค็นลิงก์ | มีโทเค็นล็อกอินเก็บไว้ → ใช้ต่อ | ไม่มี → หน้าล็อกอิน */
 function bootstrapOnce() { return callApi(true, 'api_bootstrap', []); }
 function startSession() {
+  // ออกจากระบบครั้งก่อนสั่งล้างแคชภาพไว้ (กันผู้ใช้คนถัดไปบนเครื่องเดียวกันเห็นแปลนที่ไม่มีสิทธิ์)
+  try { if (localStorage.getItem('fp_clear_cache') === '1') { localStorage.removeItem('fp_clear_cache'); if (idb && idb.clear) idb.clear().then(function () { try { IMG_CACHE.clear(); } catch (e) { } }); } } catch (e) { }
   if (window.SHARE_TOKEN) {
     AUTH.token = window.SHARE_TOKEN; AUTH.share = true;
     return bootstrapOnce().catch(function (e) {

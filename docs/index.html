@@ -24,19 +24,23 @@
 (function () {
   var base = 'https://script.google.com/macros/s/AKfycbxtuH9gSEF7oBqmh7SoOdsQ42dHD4XHzy1PbWKQM9LbLcUO_siYjxpcF4DXq2MmXpq2/exec';
   // ส่งต่อพารามิเตอร์ เช่น ?s=<ลิงก์ผู้ชม> ไปยังแอป
-  var qs = location.search || '';
+  var qs = location.search || '', plainQs = qs;
   // จำธีม (สว่าง/มืด) ของเครื่องนี้ไว้ที่หน้านี้อีกชั้น เผื่อเบราว์เซอร์บล็อก storage ในเฟรมของแอป
   var KEY = 'fp_theme', saved = '';
   try { saved = localStorage.getItem(KEY) || ''; } catch (e) { }
   if ((saved === 'light' || saved === 'dark') && !/[?&]theme=/.test(qs)) qs += (qs ? '&' : '?') + 'theme=' + saved;
   window.addEventListener('message', function (ev) {
     var okOrigin = /^https:\/\/([a-z0-9-]+\.)*(googleusercontent\.com|google\.com)$/.test(ev.origin || '');
+    if (okOrigin && ev.data && ev.data.fpLogout) {   // ออกจากระบบ: โหลดแอปใหม่ในเฟรม (ไม่มีโทเค็นแล้ว จึงขึ้นหน้าล็อกอิน)
+      var fr = document.getElementById('app'); fr.src = 'about:blank'; setTimeout(function () { fr.src = url; }, 50); return;
+    }
     var t = ev.data && ev.data.fpTheme;
     if (okOrigin && (t === 'light' || t === 'dark')) { try { localStorage.setItem(KEY, t); } catch (e) { } }
   });
+  qs += (qs ? '&' : '?') + 'embed=1';   // บอกแอปว่าเปิดอยู่ในหน้านี้ (ตอนออกจากระบบจะให้หน้านี้โหลดเฟรมใหม่)
   var url = base + qs;
   document.getElementById('app').src = url;
-  var a = document.getElementById('fbl'); a.href = url;
+  var a = document.getElementById('fbl'); a.href = base + plainQs;
   // แสดงลิงก์สำรองหากแอปยังไม่โหลดภายใน 12 วินาที
   var loaded = false;
   document.getElementById('app').addEventListener('load', function () { loaded = true; });

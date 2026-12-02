@@ -65,6 +65,7 @@ function doGet(e) {
   t.shareToken = share;
   var appUrl = ''; try { appUrl = ScriptApp.getService().getUrl() || ''; } catch (e2) { }
   t.appUrl = appUrl;
+  t.embedded = !!(e && e.parameter && e.parameter.embed === '1');   // เปิดอยู่ในหน้า GitHub Pages (ใช้ตอนออกจากระบบ)
   var th = (e && e.parameter && e.parameter.theme) ? String(e.parameter.theme) : '';
   t.initTheme = (th === 'light' || th === 'dark') ? th : '';   // ธีมที่หน้า GitHub Pages ส่งมา (ใช้เมื่อเครื่องนี้ยังไม่มีค่าที่จำไว้)
   t.appTitle = String(cfg.appTitle || 'Fire Safety Plan Manager');

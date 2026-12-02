@@ -36,7 +36,7 @@ window.FPStore = {
   var m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t === 'light' ? '#f3f1ec' : '#0b0c10');
 })();
 </script>
-<script>window.SHARE_TOKEN = <?!= JSON.stringify(shareToken || '').replace(/</g, '\\u003c') ?>; window.APP_URL = <?!= JSON.stringify(appUrl || '').replace(/</g, '\\u003c') ?>; window.FOOTER_TEXT = <?!= JSON.stringify(footerText).replace(/</g, '\\u003c') ?>;</script>
+<script>window.SHARE_TOKEN = <?!= JSON.stringify(shareToken || '').replace(/</g, '\\u003c') ?>; window.APP_URL = <?!= JSON.stringify(appUrl || '').replace(/</g, '\\u003c') ?>; window.FOOTER_TEXT = <?!= JSON.stringify(footerText).replace(/</g, '\\u003c') ?>; window.EMBEDDED = <?!= embedded ? 'true' : 'false' ?>;</script>
 <?!= include('Style'); ?>
 </head>
 <body>

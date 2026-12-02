@@ -247,27 +247,30 @@ FP.modeSwitch = function (cls, after) {
 };
 
 FP.logout = function (force) {
+  /* ต้องทำทุกอย่างแบบ "ซิงก์" ภายในจังหวะที่ผู้ใช้เพิ่งกด เพราะเบราว์เซอร์ (และกล่องทราย Apps Script) อนุญาตให้สั่งเปลี่ยนหน้าบนสุดได้เฉพาะตอนนั้น
+     การล้างแคชภาพ (IndexedDB) จึงย้ายไปทำตอนเปิดหน้าใหม่ผ่านธง fp_clear_cache */
   function go() {
     if (FP.AUTH.loggingOut) return;
     FP.AUTH.loggingOut = true;
     try { FP.stopPolling(); } catch (e) { }
     FP.clearStoredToken(); FP.AUTH.token = '';
-    // ข้อความทันที — ไม่ปล่อยให้หน้าดูเหมือนค้าง
+    try { localStorage.setItem('fp_clear_cache', '1'); } catch (e) { }
     try { document.body.appendChild(h('div', { class: 'logout-busy', role: 'status' }, h('div', { class: 'spin' }), h('div', { text: 'กำลังออกจากระบบ…' }))); } catch (e) { }
-    var finished = false;
-    function finish() {
-      if (finished) return; finished = true;
-      FP.clearStoredToken();
-      // โหลดหน้าใหม่ในเฟรมเดิม (ใช้ได้ทั้งลิงก์ตรงและหน้า GitHub Pages ที่ฝังแอป); ถ้าไม่ขยับภายใน 2 วินาที ลองวิธีสำรอง
-      try { location.reload(); } catch (e) { }
-      setTimeout(function () {
-        var url = (window.APP_URL || '').split('?')[0];
-        try { if (url) { window.top.location.href = url; return; } } catch (e) { }
-        try { if (url) window.open(url, '_top'); } catch (e) { }
-      }, 2000);
+    var url = (window.APP_URL || '').split('?')[0];
+    if (window.EMBEDDED) {
+      // เปิดอยู่ในหน้า GitHub Pages: ให้หน้านั้นโหลดเฟรมแอปใหม่ (ไม่พาผู้ใช้ออกจากหน้านั้น)
+      try { window.top.postMessage({ fpLogout: 1 }, '*'); } catch (e) { }
+      if (url) setTimeout(function () { try { location.href = url + '?embed=1'; } catch (e) { } }, 2500);
+      else setTimeout(function () { try { location.reload(); } catch (e) { } }, 2500);
+      return;
     }
-    setTimeout(finish, 1200);   // ล้างแคชภาพช้า/ค้าง (IndexedDB) ต้องไม่ขวางการออกจากระบบ
-    try { (FP.idb && FP.idb.clear ? FP.idb.clear() : Promise.resolve()).then(finish, finish); } catch (e) { finish(); }
+    if (url) {
+      var opened = null;
+      try { opened = window.open(url, '_top'); } catch (e) { }
+      try { var a = h('a', { href: url, target: '_top', rel: 'noopener' }); document.body.appendChild(a); a.click(); } catch (e) { }
+      // ถ้า 2.5 วินาทีแล้วยังอยู่หน้าเดิม (ถูกบล็อก) → ใช้วิธีสำรองโหลดแอปในเฟรมนี้เอง (จะขึ้นหน้าล็อกอินเพราะไม่มีโทเค็นแล้ว)
+      setTimeout(function () { try { location.href = url; } catch (e) { try { location.reload(); } catch (e2) { } } }, 2500);
+    } else { try { location.reload(); } catch (e) { } }
   }
   if (force || !FP.hasPending()) return go();
   FP.confirmDialog('ยังมีการแก้ไขที่ยังไม่ถูกบันทึก ออกจากระบบเลยหรือไม่?', { okLabel: 'ออกจากระบบ' }).then(function (ok) { if (ok) go(); });
