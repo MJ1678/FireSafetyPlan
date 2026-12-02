@@ -112,15 +112,15 @@ function showLoginUi(opts) {
       h('div', { class: 'art-copy' },
         FP.logoImg(150, 'hero') || h('div', { class: 'logo-big', text: '🔥' }),
         h('h1', null, 'Fire Safety', h('br'), 'Plan Manager'),
-        h('p', { text: 'วางตำแหน่งประตูหนีไฟ ตู้ Fire Hose และถังดับเพลิงบนแปลน พร้อมสรุปจำนวนรายชั้น' }),
-        h('div', { class: 'art-chips' }, h('span', { text: 'แปลนหลายชั้น' }), h('span', { text: 'ลิงก์ผู้ชม' }), h('span', { text: 'ส่งออก PDF' })))),
+        h('p', { text: 'วางตำแหน่งประตูหนีไฟ ตู้ Fire Hose และถังดับเพลิงบนแปลน พร้อมสรุปจำนวนรายชั้น' }))),
     h('div', { class: 'auth-card' },
-      h('div', { class: 'seg auth-theme', id: 'lgThemeSeg', role: 'group', 'aria-label': 'โหมดการแสดงผล (จำไว้ในเครื่องนี้)', title: 'โหมดการแสดงผล — จำไว้ในเครื่องนี้' },
-        h('button', { type: 'button', id: 'lgLight', 'data-mode': 'light', onclick: function () { FP.setTheme('light'); } }, h('span', { 'aria-hidden': 'true', text: '☀ ' }), 'สว่าง'),
-        h('button', { type: 'button', id: 'lgDark', 'data-mode': 'dark', onclick: function () { FP.setTheme('dark'); } }, h('span', { 'aria-hidden': 'true', text: '☾ ' }), 'มืด')),
       h('div', { class: 'brand-s' }, FP.logoImg(92, 'card') || h('span', { class: 'logo', text: '🔥' })),
       h('h2', { text: 'เข้าสู่ระบบ' }), h('p', { class: 'muted', text: 'ใช้บัญชีที่ผู้ดูแลระบบสร้างให้' }), form,
-      h('p', { class: 'foot hse', hidden: !window.FOOTER_TEXT, text: window.FOOTER_TEXT || '' })));
+      h('div', { class: 'auth-foot' },
+        h('p', { class: 'foot hse', hidden: !window.FOOTER_TEXT, text: window.FOOTER_TEXT || '' }),
+        h('div', { class: 'theme-mini', id: 'lgThemeSeg', role: 'group', 'aria-label': 'โหมดการแสดงผล (จำไว้ในเครื่องนี้)' },
+          h('button', { type: 'button', id: 'lgLight', 'data-mode': 'light', title: 'โหมดสว่าง', 'aria-label': 'โหมดสว่าง', onclick: function () { FP.setTheme('light'); } }, ico('sun')),
+          h('button', { type: 'button', id: 'lgDark', 'data-mode': 'dark', title: 'โหมดมืด', 'aria-label': 'โหมดมืด', onclick: function () { FP.setTheme('dark'); } }, ico('moon'))))));
   $('#authRoot').appendChild(loginEl);
   syncLoginTheme(); loadLoginBg();
   $('#loading').hidden = true;

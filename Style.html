@@ -235,17 +235,21 @@ html:not([data-theme=dark]) input[type=range],html:not([data-theme=dark]) input[
 body.viewer .only-edit,body:not(.admin) .only-admin,body:not(.real-admin) .only-realadmin{display:none!important}
 body.phone #btnMode{display:none!important}
 #btnMode{flex:none}#btnMode.on{background:var(--lime);color:#0b0c10;border-color:var(--lime)}
-.auth-card{position:relative}.auth-theme{position:absolute;top:0;right:0}
+.auth-card{position:relative}
 .bgset{display:grid;grid-template-columns:minmax(180px,260px) 1fr;gap:16px;align-items:start}
 .bgprev{position:relative;aspect-ratio:16/10;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel2) center/cover no-repeat;display:grid;place-items:center;color:var(--ink3);font-size:12px;text-align:center;padding:8px}
 .bgprev .bgshade{position:absolute;inset:0;pointer-events:none}
 .bgprev span{position:relative}
 .bgctl input[type=range]{width:100%;padding:0;height:24px}
 @media (max-width:640px){.bgset{grid-template-columns:1fr}}
-.auth-theme{z-index:3}
-.auth-card .brand-s{margin-top:36px}   /* เว้นแถวบนไว้ให้ตัวสลับสว่าง/มืด ไม่ให้ซ้อนโลโก้ */
-.auth-theme button{height:30px;font-size:12.5px;padding:0 10px;cursor:pointer;color:var(--ink2);font-family:inherit}
-.auth-theme button.on{color:var(--acc-ink)}
+.auth-foot{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:22px}
+.auth-foot .foot.hse{margin-top:0}
+.theme-mini{display:inline-flex;gap:2px;opacity:.55;transition:opacity .15s}
+.theme-mini:hover,.theme-mini:focus-within{opacity:1}
+.theme-mini button{width:24px;height:24px;border:0;border-radius:7px;background:none;color:var(--ink3);display:grid;place-items:center;cursor:pointer;padding:0}
+.theme-mini button .ico{width:14px;height:14px}
+.theme-mini button:hover{color:var(--ink)}
+.theme-mini button.on{color:var(--ink);background:var(--panel2)}
 /* ภาพพื้นหลังหน้าล็อกอิน (ตั้งค่าโดยผู้ดูแล) */
 .auth-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat}
 .auth-shade{position:absolute;inset:0;z-index:0;pointer-events:none}
@@ -254,7 +258,6 @@ body.phone #btnMode{display:none!important}
 .auth.has-bg .auth-art .orb{display:none}
 .auth.has-bg .auth-art::after{opacity:.1}
 .auth.has-bg .auth-card{width:min(440px,calc(100% - 32px));padding:30px 28px 24px;border-radius:22px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:0 24px 60px rgba(0,0,0,.35)}
-.auth.has-bg .auth-theme{top:14px;right:14px}
 body.no-sum .need-sum,body.no-sum #right .tabs button[data-tab=sum],body.no-sum #paneSum{display:none!important}
 body.no-exp .need-exp{display:none!important}
 body.viewer #right .tabs button[data-tab=plan],body.viewer #panePlan{display:none!important}
@@ -294,8 +297,6 @@ body.viewer .tools{grid-template-columns:repeat(2,1fr)}
 .art-copy .brandlogo.hero{width:min(460px,100%)!important;height:auto!important;aspect-ratio:3.094;margin-bottom:26px}
 .auth-card .brandlogo.card{max-width:100%;width:min(290px,100%)!important;height:auto!important;aspect-ratio:3.094}
 .art-copy p{font-size:17px;line-height:1.55;color:rgba(255,255,255,.72);margin:0 0 22px;max-width:460px}
-.art-chips{display:flex;gap:8px;flex-wrap:wrap}
-.art-chips span{padding:7px 14px;border:1px solid rgba(255,255,255,.28);border-radius:99px;font-size:13px;backdrop-filter:blur(8px);background:rgba(255,255,255,.07)}
 .auth-card{align-self:center;justify-self:center;width:min(400px,calc(100% - 40px));padding:20px 0}
 .auth-card .brand-s{display:flex;align-items:center;gap:9px;margin-bottom:26px;font-family:var(--head)}
 .auth-card .brand-s .logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(145deg,#ff6a3d,#e11d2e);display:grid;place-items:center;font-size:15px}
