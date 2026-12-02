@@ -496,6 +496,15 @@ function renderProps() {
   }
   if (!dis) {
     p.appendChild(h('hr', { class: 's' }));
+    if (sel.length === 1) {
+      var pm = sel[0], pt0 = FP.typeById(pm.typeId);
+      var pairSel = h('select', { id: 'pf_pairtype', title: 'ชนิดของอุปกรณ์ที่จะวางคู่' }, [h('option', { value: '', text: 'ชนิดเดียวกัน' })].concat(
+        S.types.filter(function (t) { return pt0 && t.category === pt0.category && t.id !== pm.typeId; }).map(function (t) { return h('option', { value: t.id, text: t.name }); })));
+      p.appendChild(h('h4', { text: 'วางคู่ข้างกัน' }));
+      p.appendChild(h('div', { class: 'row wrap' }, pairSel,
+        h('button', { class: 'btn', id: 'pf_pairbtn', title: 'เพิ่มอุปกรณ์อีกตัววางชิดด้านขวา โดยกรอบไม่ทับกัน', onclick: function () { FP.addPairBeside(pairSel.value); } }, ico('copy'), 'วางคู่')));
+      p.appendChild(h('p', { class: 'muted small', text: 'วางตัวใหม่ชิดด้านขวา (หรือซ้ายถ้าชิดขอบ) ระยะพอดีกรอบ แล้วลากปรับตำแหน่งต่อได้' }));
+    }
     p.appendChild(h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: FP.duplicateSelected }, ico('copy'), 'ทำซ้ำ'),
       h('button', { class: 'btn', onclick: function () { var ty = common(sel, 'typeId'); if (ty) { var F2 = FP.curFloor(); S.sel = new Set(FP.markersOf(F2.id).filter(function (m) { return m.typeId === ty; }).map(function (m) { return m.id; })); FP.emit('selection'); FP.paint(); } }, disabled: !common(sel, 'typeId') }, 'เลือกชนิดเดียวกัน'),

@@ -435,7 +435,7 @@ function drawScene(ctx, o) {
   // marker: วาดตัวที่ไม่ได้เลือกก่อน แล้วตามด้วยตัวที่เลือก
   var order = list.filter(function (m) { return !o.sel || !o.sel.has(m.id); })
     .concat(list.filter(function (m) { return o.sel && o.sel.has(m.id); }));
-  order.forEach(function (m) { drawMarker(ctx, m, o); });
+  drawMarkers(ctx, order, o);
 }
 
 /** ซ่อนชื่อรายจุด: hideLabel '1' = ซ่อน, '0' = แสดง, ว่าง = ตามค่าของชนิด */
@@ -461,32 +461,115 @@ function labelColor(m, t) { return m.labelColor || (t && t.labelColor) || '#1118
 function lumOf(hex) { var n = parseInt(String(hex).replace('#', ''), 16) || 0, r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
 FP.frameHidden = frameHidden; FP.frameColor = frameColor; FP.labelColor = labelColor;
 
-function drawMarker(ctx, m, o) {
-  var b = markerBox(m, o.g, o.v, o.F);
-  if (!b.t) return;
-  var col = frameColor(m, b.t);
-  var x = b.cx, y = b.cy;
-  if (x < -200 || y < -200 || x > o.width + 200 || y > o.height + 200) { if (!o.noCull) return; }
+/* ------------------------------------------------------------------
+ * วาด marker แบบ 4 รอบ เพื่อไม่ให้กรอบ/ป้ายซ้อนทับเมื่อวางชิดกัน
+ *   1) กรอบ (plate)  2) ไอคอน+ป้ายสถานะ  3) ข้อความรหัส/ชื่อ  4) เส้นเลือก
+ * - กรอบของอุปกรณ์ชนิดเดียวกัน(สีเดียวกัน)ที่ซ้อนกัน → รวมเป็นกรอบเดียว (วาดเส้นเฉพาะขอบนอก)
+ * - กรอบต่างชนิด/คนละสี/ถูกถอด ที่ซ้อนกัน → ตัดแบ่งกึ่งกลาง เว้นช่องว่างเล็กน้อย
+ * - ข้อความที่จะทับกัน/ทับอุปกรณ์อื่น → ย้ายไปใต้/บน/ขวา/ซ้าย ตามที่ว่าง
+ * ------------------------------------------------------------------ */
+var PLATE_GAP = 2, GRID_CELL = 160;
+function Grid() { this.m = Object.create(null); }
+Grid.prototype.cells = function (r, f) {
+  var x0 = Math.floor(r.x0 / GRID_CELL), x1 = Math.floor(r.x1 / GRID_CELL), y0 = Math.floor(r.y0 / GRID_CELL), y1 = Math.floor(r.y1 / GRID_CELL);
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) return;           // กล่องใหญ่ผิดปกติ: ข้าม
+  for (var i = x0; i <= x1; i++) for (var j = y0; j <= y1; j++) f(i + ',' + j);
+};
+Grid.prototype.add = function (r, v) { var me = this; this.cells(r, function (k) { (me.m[k] || (me.m[k] = [])).push(v); }); };
+Grid.prototype.near = function (r) {
+  var out = [], seen = new Set(), me = this;
+  this.cells(r, function (k) { (me.m[k] || []).forEach(function (v) { if (!seen.has(v)) { seen.add(v); out.push(v); } }); });
+  return out;
+};
+function rectsHit(a, b) { return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1; }
+
+function buildItems(order, o) {
+  var items = [];
+  order.forEach(function (m) {
+    var b = markerBox(m, o.g, o.v, o.F);
+    if (!b.t) return;
+    if (!o.noCull && (b.cx < -200 || b.cy < -200 || b.cx > o.width + 200 || b.cy > o.height + 200)) return;
+    var px = b.cx - b.w / 2 - b.pad, py = b.cy - b.h / 2 - b.pad, pw = b.w + b.pad * 2, ph = b.h + b.pad * 2;
+    var hx = m.angle ? Math.max(b.w, b.h) / 2 : b.w / 2, hy = m.angle ? Math.max(b.w, b.h) / 2 : b.h / 2;
+    items.push({
+      m: m, b: b, x: b.cx, y: b.cy, px: px, py: py, pw: pw, ph: ph, col: frameColor(m, b.t), removed: m.status === 'removed',
+      plate: !!o.plate && !frameHidden(m, b.t), hx: hx, hy: hy,
+      r: { x0: px, y0: py, x1: px + pw, y1: py + ph }, merge: [], drawn: false, lab: null
+    });
+  });
+  return items;
+}
+
+/** จัดกรอบที่ซ้อนกัน */
+function layoutPlates(items) {
+  var grid = new Grid();
+  items.forEach(function (it) { if (it.plate) grid.add(it.r, it); });
+  var done = new Set();
+  items.forEach(function (a) {
+    if (!a.plate) return;
+    grid.near(a.r).forEach(function (b) {
+      if (b === a || done.has(b)) return;
+      if (!rectsHit(a.r, b.r)) return;
+      if (a.col === b.col && a.m.typeId === b.m.typeId && !a.removed && !b.removed) { a.merge.push(b); b.merge.push(a); return; }   // ชนิดและสีเดียวกัน → กรอบเดียว
+      var ox = Math.min(a.r.x1, b.r.x1) - Math.max(a.r.x0, b.r.x0), oy = Math.min(a.r.y1, b.r.y1) - Math.max(a.r.y0, b.r.y0);
+      // แกนที่ตัด = แกนที่ศูนย์กลางห่างกันมากกว่า (เทียบกับขนาด) → ตัดตามทิศที่อุปกรณ์วางเรียงกันจริง
+      var ax = Math.abs(a.x - b.x) / (a.hx + b.hx + 1e-6) >= Math.abs(a.y - b.y) / (a.hy + b.hy + 1e-6);
+      var ov = ax ? ox : oy, cut = (ov + PLATE_GAP) / 2;
+      var ca = ax ? a.x : a.y, cb = ax ? b.x : b.y;
+      var lo = ca <= cb ? a : b, hi = lo === a ? b : a;                // lo = ฝั่งซ้าย/บน
+      if (ax) { lo.r.x1 = Math.max(lo.x + lo.hx + 1, lo.r.x1 - cut); hi.r.x0 = Math.min(hi.x - hi.hx - 1, hi.r.x0 + cut); }
+      else { lo.r.y1 = Math.max(lo.y + lo.hy + 1, lo.r.y1 - cut); hi.r.y0 = Math.min(hi.y - hi.hy - 1, hi.r.y0 + cut); }
+    });
+    done.add(a);
+  });
+}
+
+function rrPath(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function clipOutside(ctx, list) {
+  list.forEach(function (n) {
+    ctx.beginPath(); ctx.rect(-1e5, -1e5, 2e5, 2e5);
+    rrPath(ctx, n.r.x0, n.r.y0, n.r.x1 - n.r.x0, n.r.y1 - n.r.y0, Math.max(3, n.b.s * 0.16));
+    ctx.clip('evenodd');
+  });
+}
+function drawPlate(ctx, it) {
+  var r = it.r, rad = Math.max(3, it.b.s * 0.16);
   ctx.save();
-  if (m.status === 'removed') ctx.globalAlpha = 0.38;
-  var px = x - b.w / 2 - b.pad, py = y - b.h / 2 - b.pad, pw = b.w + b.pad * 2, ph = b.h + b.pad * 2;
-  if (o.plate && !frameHidden(m, b.t)) {
-    roundRect(ctx, px, py, pw, ph, Math.max(3, b.s * 0.16));
-    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill();
-    ctx.lineWidth = Math.max(1.5, b.s * 0.05); ctx.strokeStyle = col; ctx.stroke();
+  if (it.removed) ctx.globalAlpha = 0.38;
+  if (it.merge.length) {                                            // พื้นขาว: ไม่วาดซ้ำในส่วนที่ตัวก่อนหน้าวาดแล้ว
+    ctx.save(); clipOutside(ctx, it.merge.filter(function (n) { return n.drawn; }));
+    ctx.beginPath(); rrPath(ctx, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, rad);
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill(); ctx.restore();
+    ctx.save(); clipOutside(ctx, it.merge);                         // เส้นขอบ: เฉพาะส่วนนอกกรอบเพื่อนบ้าน
   } else {
-    ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = Math.max(2, b.s * 0.12);
+    ctx.beginPath(); rrPath(ctx, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, rad);
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill();
+    ctx.save();
   }
+  ctx.beginPath(); rrPath(ctx, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, rad);
+  ctx.lineWidth = Math.max(1.5, it.b.s * 0.05); ctx.strokeStyle = it.col; ctx.stroke();
+  ctx.restore(); ctx.restore();
+  it.drawn = true;
+}
+
+function drawIcon(ctx, it, o) {
+  var m = it.m, b = it.b, x = it.x, y = it.y, px = it.px, py = it.py, pw = it.pw;
+  ctx.save();
+  if (it.removed) ctx.globalAlpha = 0.38;
+  if (!it.plate) { ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = Math.max(2, b.s * 0.12); }
   if (b.ic && b.ic.img) {
     ctx.save(); ctx.translate(x, y);
     if (m.angle) ctx.rotate(m.angle * Math.PI / 180);
     ctx.drawImage(b.ic.img, -b.w / 2, -b.h / 2, b.w, b.h);
     ctx.restore();
   } else {
-    ctx.fillStyle = col; ctx.fillRect(x - b.w / 2, y - b.h / 2, b.w, b.h);
+    ctx.fillStyle = it.col; ctx.fillRect(x - b.w / 2, y - b.h / 2, b.w, b.h);
   }
   ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
-  // สถานะที่ไม่ปกติ
   if (m.status && m.status !== 'installed') {
     var st = STATUS[m.status];
     if (st) {
@@ -503,37 +586,76 @@ function drawMarker(ctx, m, o) {
     ctx.fillText('×' + m._qty, px + pw, py + 0.5);
   }
   ctx.restore();
+}
 
-  // ข้อความ
-  var lm = o.labelMode;
-  if (lm && lm !== 'none' && !labelHidden(m, b.t)) {
+/** ข้อความรหัส/ชื่อใต้ไอคอน: หาตำแหน่งที่ไม่ทับข้อความอื่นและไม่ทับกรอบอุปกรณ์อื่น */
+function layoutLabels(ctx, items, o, grid) {
+  var lm = o.labelMode; if (!lm || lm === 'none') return [];
+  var placed = [], lgrid = new Grid();
+  var seq = items.filter(function (it) { return o.sel && o.sel.has(it.m.id); }).concat(items.filter(function (it) { return !(o.sel && o.sel.has(it.m.id)); }));
+  seq.forEach(function (it) {
+    var m = it.m, b = it.b;
+    if (labelHidden(m, b.t)) return;
     var lines = [];
     if ((lm === 'code' || lm === 'both') && m.code) lines.push(m.code);
     if ((lm === 'label' || lm === 'both') && m.label) lines.push(m.label);
     var fs = clamp(b.s * 0.3, 0, 46);
-    if (lines.length && fs >= 6.5) {
-      ctx.save();
-      ctx.font = '600 ' + fs + 'px ' + TH_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2.5, fs * 0.3); var lc = labelColor(m, b.t); ctx.strokeStyle = lumOf(lc) > 0.62 ? 'rgba(17,24,39,.92)' : 'rgba(255,255,255,.95)'; ctx.fillStyle = lc;
-      lines.forEach(function (ln, i) {
-        var ty = py + ph + 1 + i * fs * 1.15;
-        ctx.strokeText(ln, x, ty); ctx.fillText(ln, x, ty);
-      });
-      ctx.restore();
+    if (!lines.length || fs < 6.5) return;
+    ctx.save(); ctx.font = '600 ' + fs + 'px ' + TH_FONT;
+    var tw = 0; lines.forEach(function (ln) { tw = Math.max(tw, ctx.measureText(ln).width); }); ctx.restore();
+    var lw = Math.max(2.5, fs * 0.3), w = tw + lw, h = lines.length * fs * 1.15 + 1, lh = fs * 1.15;
+    var below = it.py + it.ph + 1, above = it.py - 1 - h, midy = it.y - h / 2;
+    var cands = [[it.x - w / 2, below], [it.x - w / 2, above], [it.px + it.pw + 2, midy], [it.px - 2 - w, midy],
+      [it.x - w / 2, below + lh * lines.length], [it.x - w / 2, above - lh * lines.length],
+      [it.px + it.pw + 2, midy + h], [it.px - 2 - w, midy + h], [it.px + it.pw + 2, midy - h], [it.px - 2 - w, midy - h]];
+    var pick = null;
+    for (var i = 0; i < cands.length && !pick; i++) {
+      var rc = { x0: cands[i][0], y0: cands[i][1], x1: cands[i][0] + w, y1: cands[i][1] + h }, bad = false;
+      grid.near(rc).forEach(function (o2) { if (!bad && o2 !== it && rectsHit(rc, { x0: o2.px, y0: o2.py, x1: o2.px + o2.pw, y1: o2.py + o2.ph })) bad = true; });
+      if (!bad) lgrid.near(rc).forEach(function (l) { if (!bad && rectsHit(rc, l)) bad = true; });
+      if (!bad) pick = rc;
     }
+    if (!pick) pick = { x0: cands[0][0], y0: cands[0][1], x1: cands[0][0] + w, y1: cands[0][1] + h };
+    lgrid.add(pick, pick);
+    it.lab = { rc: pick, lines: lines, fs: fs, lw: lw };
+  });
+}
+function drawLabel(ctx, it) {
+  var L = it.lab; if (!L) return;
+  ctx.save();
+  if (it.removed) ctx.globalAlpha = 0.38;
+  ctx.font = '600 ' + L.fs + 'px ' + TH_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.lineJoin = 'round'; ctx.lineWidth = L.lw; var lc = labelColor(it.m, it.b.t);
+  ctx.strokeStyle = lumOf(lc) > 0.62 ? 'rgba(17,24,39,.92)' : 'rgba(255,255,255,.95)'; ctx.fillStyle = lc;
+  var cx = (L.rc.x0 + L.rc.x1) / 2;
+  L.lines.forEach(function (ln, i) { var ty = L.rc.y0 + i * L.fs * 1.15; ctx.strokeText(ln, cx, ty); ctx.fillText(ln, cx, ty); });
+  ctx.restore();
+}
+function drawSelection(ctx, it, o) {
+  if (!(o.sel && o.sel.has(it.m.id))) return;
+  var px = it.px, py = it.py, pw = it.pw, ph = it.ph, b = it.b;
+  ctx.save();
+  ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#2563eb';
+  roundRect(ctx, px - 3, py - 3, pw + 6, ph + 6, Math.max(4, b.s * 0.18)); ctx.stroke();
+  if (o.sel.size === 1 && o.ui && o.canEdit !== false) {
+    ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.lineWidth = 2;
+    var hs = o.phone ? 16 : 9;
+    ctx.fillRect(px + pw + 3 - hs / 2, py + ph + 3 - hs / 2, hs, hs); ctx.strokeRect(px + pw + 3 - hs / 2, py + ph + 3 - hs / 2, hs, hs);
   }
-  // เลือกอยู่
-  if (o.sel && o.sel.has(m.id)) {
-    ctx.save();
-    ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#2563eb';
-    roundRect(ctx, px - 3, py - 3, pw + 6, ph + 6, Math.max(4, b.s * 0.18)); ctx.stroke();
-    if (o.sel.size === 1 && o.ui && o.canEdit !== false) {
-      ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.lineWidth = 2;
-      var hs = o.phone ? 16 : 9;
-      ctx.fillRect(px + pw + 3 - hs / 2, py + ph + 3 - hs / 2, hs, hs); ctx.strokeRect(px + pw + 3 - hs / 2, py + ph + 3 - hs / 2, hs, hs);
-    }
-    ctx.restore();
-  }
+  ctx.restore();
+}
+
+function drawMarkers(ctx, order, o) {
+  var items = buildItems(order, o);
+  var grid = new Grid();
+  items.forEach(function (it) { grid.add({ x0: it.px, y0: it.py, x1: it.px + it.pw, y1: it.py + it.ph }, it); });
+  if (o.plate) layoutPlates(items);
+  items.forEach(function (it) { if (it.plate) drawPlate(ctx, it); });
+  items.forEach(function (it) { drawIcon(ctx, it, o); });
+  layoutLabels(ctx, items, o, grid);
+  items.forEach(function (it) { drawLabel(ctx, it); });
+  items.forEach(function (it) { drawSelection(ctx, it, o); });
+  if (window.__fpProbe) { try { window.__fpProbe(items); } catch (e) { } }
 }
 FP.drawScene = drawScene; FP.markerBox = markerBox;
 
@@ -803,17 +925,52 @@ function deleteSelected() {
   S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) ch.push({ id: id, before: clone(m), after: null }); });
   S.sel.clear(); commit(ch);
 }
+/** ระยะ "กรอบ + ช่องว่าง" (หน่วยพิกเซลรูปแปลน) ที่ต้องเลื่อน เพื่อให้อุปกรณ์ตัวใหม่วางข้างตัวเดิมโดยกรอบไม่ทับกัน */
+function pairSpan(m, F, g) {
+  var b = markerBox(m, g, { tx: 0, ty: 0, k: 1 }, F);
+  var w = (m.angle ? Math.max(b.w, b.h) : b.w) + b.pad * 2;
+  return w + Math.max(4, b.s * 0.12);
+}
+/** ระยะเลื่อน (พิกเซลรูปแปลน) สำหรับรายการ list: ใช้ตัวที่กว้างสุด, ปัดขึ้นตามกริดถ้าเปิดกริดอยู่ */
+function pairOffset(list, F, g) {
+  var d = 0; list.forEach(function (m) { d = Math.max(d, pairSpan(m, F, g)); });
+  var st = snapStep(g); if (st) d = Math.ceil(d / st) * st;
+  return d;
+}
+/** เลื่อนไปทางขวาของ "หน้าจอ" (คิดการหมุนแปลน); ถ้าล้นขอบให้ไปทางซ้าย */
+function offsetDir(g, list, d) {
+  var ux = g.cos, uy = -g.sin;                                     // ขวาของหน้าจอ ในพิกัดรูป
+  function ok(sg) { return list.every(function (m) { var x = m.x * g.W + sg * ux * d, y = m.y * g.H + sg * uy * d; return x >= 0 && y >= 0 && x <= g.W && y <= g.H; }); }
+  var sg = ok(1) ? 1 : (ok(-1) ? -1 : 1);
+  return { dx: sg * ux * d / g.W, dy: sg * uy * d / g.H };
+}
 function duplicateSelected() {
   var F = curFloor(), g = G(); if (!F || !g || !S.sel.size) return;
-  var off = 24 * g.unit, ch = [], taken = [], ns = new Set();
-  S.sel.forEach(function (id) {
-    var m = S.byId.get(id); if (!m) return;
-    var c = clone(m); c.id = uid(); c.x = clamp(m.x + off / g.W, 0, 1); c.y = clamp(m.y + off / g.H, 0, 1);
+  var src = []; S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) src.push(m); });
+  var off = offsetDir(g, src, pairOffset(src, F, g)), ch = [], taken = [], ns = new Set();
+  src.forEach(function (m) {
+    var c = clone(m); c.id = uid(); c.x = clamp(m.x + off.dx, 0, 1); c.y = clamp(m.y + off.dy, 0, 1);
     c.code = nextCode(m.typeId, F, taken); taken.push(c.code); c.serial = '';
     ch.push({ id: c.id, before: null, after: c }); ns.add(c.id);
   });
   commit(ch); S.sel = ns; emit('selection'); paintSoon();
 }
+/** เพิ่มอุปกรณ์ "คู่" ข้างตัวที่เลือก (typeId ว่าง = ชนิดเดียวกับตัวเดิม) */
+function addPairBeside(typeId) {
+  var F = curFloor(), g = G(); if (!F || !g || S.sel.size !== 1) return;
+  var m0 = S.byId.get(Array.from(S.sel)[0]); if (!m0) return;
+  var t = typeById(typeId || m0.typeId); if (!t) return;
+  var nm = newMarker(t.id, F, m0.x, m0.y);
+  var probe = Object.assign({}, m0), off;
+  var d = (pairSpan(m0, F, g) + pairSpan(nm, F, g)) / 2;            // ครึ่งกว้างตัวเดิม + ครึ่งกว้างตัวใหม่ + ช่องว่าง
+  var st = snapStep(g); if (st) d = Math.ceil(d / st) * st;
+  off = offsetDir(g, [probe], d);
+  nm.x = clamp(m0.x + off.dx, 0, 1); nm.y = clamp(m0.y + off.dy, 0, 1);
+  nm.floorId = F.id;
+  commit([{ id: nm.id, before: null, after: nm }]);
+  S.sel = new Set([nm.id]); emit('selection'); paintSoon();
+}
+FP.addPairBeside = addPairBeside;
 function copySelected() {
   S.clip = []; S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) S.clip.push(clone(m)); });
   if (S.clip.length) toast('คัดลอก ' + S.clip.length + ' รายการ');
@@ -821,11 +978,12 @@ function copySelected() {
 function pasteClip() {
   var F = curFloor(), g = G(); if (!F || !g || !S.clip.length) return;
   var ch = [], ns = new Set(), taken = [];
-  var off = 20 * g.unit;
+  var sameFloor = S.clip.every(function (m0) { return m0.floorId === F.id; });
+  var off = sameFloor ? offsetDir(g, S.clip, pairOffset(S.clip, F, g)) : { dx: 0, dy: 0 };
   S.clip.forEach(function (m0) {
     var c = clone(m0); c.id = uid(); c.floorId = F.id;
     var same = m0.floorId === F.id;
-    c.x = clamp(m0.x + (same ? off / g.W : 0), 0, 1); c.y = clamp(m0.y + (same ? off / g.H : 0), 0, 1);
+    c.x = clamp(m0.x + (same ? off.dx : 0), 0, 1); c.y = clamp(m0.y + (same ? off.dy : 0), 0, 1);
     c.code = nextCode(c.typeId, F, taken); taken.push(c.code); c.serial = '';
     ch.push({ id: c.id, before: null, after: c }); ns.add(c.id);
   });
@@ -1362,7 +1520,7 @@ Object.assign(FP, {
   AUTH: AUTH, stopPolling: stopPolling, apiLogin: apiLogin, saveToken: saveToken, clearStoredToken: clearStoredToken, applyRoleClasses: applyRoleClasses, snapStep: snapStep, hexRgba: hexRgba, frameColor: frameColor, frameHidden: frameHidden,
   curFloor: curFloor, typeById: typeById, catById: catById, markersOf: markersOf, typeSize: typeSize, iconOf: iconOf,
   ICONS: ICONS, registerIcon: registerIcon, setFloor: setFloor, stepFloor: stepFloor, visibleFloors: visibleFloors,
-  commit: commit, undo: undo, redo: redo, patchMarkers: patchMarkers, deleteSelected: deleteSelected, duplicateSelected: duplicateSelected,
+  commit: commit, undo: undo, redo: redo, patchMarkers: patchMarkers, deleteSelected: deleteSelected, duplicateSelected: duplicateSelected, addPairBeside: addPairBeside,
   alignSelected: alignSelected, transformAll: transformAll, flush: flush, hasPending: hasPending, pollOnce: pollOnce, startPolling: startPolling,
   applyBootstrap: applyBootstrap, reindex: reindex, loadImage: loadImage, getPlanImage: getPlanImage, IMG_CACHE: IMG_CACHE, idb: idb,
   getG: G, getView: function () { return S.view; }, getCanvasSize: function () { return { w: cw, h: ch }; },
