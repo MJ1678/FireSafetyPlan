@@ -39,6 +39,7 @@ var DEFAULT_CONFIG = {
   projectName: '',
   siteName: '',
   footerText: 'Health, Safety & Environmental',   // ข้อความฟุตเตอร์ (เว้นว่าง = ซ่อนฟุตเตอร์)
+  shareBaseUrl: 'https://mj1678.github.io/FireSafetyPlan/',   // ลิงก์ผู้ชมใช้ที่อยู่นี้เป็นฐาน (เว้นว่าง = ใช้ลิงก์ Apps Script)
   loginBgFileId: '',   // ไฟล์ภาพพื้นหลังหน้าล็อกอินใน Drive (ว่าง = ใช้พื้นหลังมาตรฐาน)
   loginBgDim: 45,      // ความเข้มของฟิลเตอร์มืดทับภาพ 0–80 (%)
   sessionHours: 12,
@@ -875,12 +876,17 @@ function api_saveConfig_(obj) {
   var user = requireRole_('admin');
   var lock = lock_();
   try {
-    var allow = ['appTitle', 'projectName', 'siteName', 'footerText', 'loginBgDim', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds', 'sessionHours', 'rememberDays'];
+    var allow = ['appTitle', 'projectName', 'siteName', 'footerText', 'shareBaseUrl', 'loginBgDim', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds', 'sessionHours', 'rememberDays'];
     allow.forEach(function (k) {
       if (obj[k] === undefined) return;
       var v = obj[k];
       if (k === 'sessionHours') v = Math.max(1, Math.min(168, num_(v, 12)));
       if (k === 'rememberDays') v = Math.max(1, Math.min(365, num_(v, 30)));
+      if (k === 'shareBaseUrl') {
+        v = str_(v, 200).replace(/^\s+|\s+$/g, '');
+        if (v && !/^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[^\s"'<>]*)?$/.test(v)) throw new Error('ที่อยู่ลิงก์ผู้ชมต้องขึ้นต้นด้วย https:// และเป็นที่อยู่เว็บที่ถูกต้อง');
+        setConfigValue_(k, v); return;
+      }
       if (k === 'loginBgDim') v = Math.max(0, Math.min(80, Math.round(num_(v, 45))));
       setConfigValue_(k, typeof v === 'number' ? v : (k === 'footerText' ? str_(v, 80).replace(/^\s+|\s+$/g, '') : str_(v, 200)));
     });

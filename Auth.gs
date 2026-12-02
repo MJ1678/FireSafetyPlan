@@ -422,8 +422,8 @@ function touchShare_(id) {
 }
 
 function listSharesPublic_() {
-  var base = '';
-  try { base = ScriptApp.getService().getUrl(); } catch (e) { }
+  var base = String(getConfig_().shareBaseUrl || '');   // ค่าเริ่มต้น: หน้า GitHub Pages ที่ฝังแอป
+  if (!base) { try { base = ScriptApp.getService().getUrl(); } catch (e) { } }
   return getShares_().map(function (r) {
     var tok = shareToken_(r);
     return {

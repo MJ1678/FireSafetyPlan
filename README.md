@@ -153,3 +153,7 @@ Serial/วันหมดอายุ + แจ้งเตือนใกล้�
 ## Export without a date
 
 The export dialog has a checkbox **"ใส่วันที่ในไฟล์ที่ส่งออก"** (on by default, remembered per device in `localStorage` key `fp_exportdate`). Turn it off to omit the date from the printed header of PNG/PDF pages (floor pages and the summary page) and from export file names (PNG, PDF, CSV). The JSON backup file keeps its timestamp.
+
+## Viewer-link address
+
+Viewer links (Settings → ลิงก์ผู้ชม) are now built on the GitHub Pages address (`https://mj1678.github.io/FireSafetyPlan/?s=<token>`) instead of the Apps Script `/exec` URL. The base is editable in Settings → General → "ที่อยู่ลิงก์ผู้ชม" (must start with `https://`; leave empty to fall back to the Apps Script URL). Links already handed out in the old form keep working because the token is unchanged.

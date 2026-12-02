@@ -330,6 +330,7 @@ function paneGeneral(pane, m) {
   var f = {
     appTitle: h('input', { type: 'text', value: cfg.appTitle || '' }), projectName: h('input', { type: 'text', value: cfg.projectName || '' }), siteName: h('input', { type: 'text', value: cfg.siteName || '' }),
     footerText: h('input', { type: 'text', maxlength: 80, placeholder: 'เว้นว่าง = ซ่อนฟุตเตอร์', value: cfg.footerText === undefined ? 'Health, Safety & Environmental' : cfg.footerText }),
+    shareBaseUrl: h('input', { type: 'text', id: 'shareBase', maxlength: 200, placeholder: 'เว้นว่าง = ใช้ลิงก์ Apps Script', value: cfg.shareBaseUrl === undefined ? 'https://mj1678.github.io/FireSafetyPlan/' : cfg.shareBaseUrl }),
     defaultIconUnits: h('input', { type: 'number', min: 8, max: 200, value: cfg.defaultIconUnits || 36 }), coverageRadiusM: h('input', { type: 'number', min: 1, value: cfg.coverageRadiusM || 20 }),
     refreshSeconds: h('input', { type: 'number', min: 0, value: cfg.refreshSeconds || 60 }),
     sessionHours: h('input', { type: 'number', min: 1, max: 168, value: cfg.sessionHours || 12 }), rememberDays: h('input', { type: 'number', min: 1, max: 365, value: cfg.rememberDays || 30 })
@@ -337,6 +338,7 @@ function paneGeneral(pane, m) {
   pane.appendChild(h('div', { class: 'grid2' },
     h('div', null, h('label', { class: 'f', text: 'ชื่อแอป' }), f.appTitle), h('div', null, h('label', { class: 'f', text: 'ชื่อโครงการ (ขึ้นบนรายงาน)' }), f.projectName),
     h('div', null, h('label', { class: 'f', text: 'สถานที่/อาคาร' }), f.siteName), h('div', null, h('label', { class: 'f', text: 'ข้อความฟุตเตอร์ (เว้นว่าง = ซ่อน)' }), f.footerText),
+    h('div', { style: { gridColumn: '1 / -1' } }, h('label', { class: 'f', text: 'ที่อยู่ลิงก์ผู้ชม (ฐานของลิงก์ที่คัดลอกในแท็บ “ลิงก์ผู้ชม”)' }), f.shareBaseUrl, h('div', { class: 'muted small', text: 'ตั้งเป็นหน้า GitHub Pages เพื่อให้ลิงก์ที่ส่งออกไปไม่แสดงที่อยู่ Apps Script — ลิงก์เก่าที่เคยแจกไปแล้วยังใช้ได้ตามปกติ' })),
     h('div', null, h('label', { class: 'f', text: 'ขนาดไอคอนเริ่มต้น (หน่วย)' }), f.defaultIconUnits),
     h('div', null, h('label', { class: 'f', text: 'รัศมีครอบคลุมถังดับเพลิง (ม.)' }), f.coverageRadiusM), h('div', null, h('label', { class: 'f', text: 'ซิงก์จาก Sheet ทุก (วินาที, 0=ปิด)' }), f.refreshSeconds),
     h('div', null, h('label', { class: 'f', text: 'อายุการเข้าสู่ระบบ (ชั่วโมง)' }), f.sessionHours), h('div', null, h('label', { class: 'f', text: 'อายุเมื่อติ๊ก "จำฉันไว้" (วัน)' }), f.rememberDays)),
@@ -395,7 +397,7 @@ function paneGeneral(pane, m) {
     S.webAppUrl ? h('button', { class: 'btn', onclick: function () { copyText(S.webAppUrl).then(function () { toast('คัดลอกลิงก์เว็บแอปแล้ว', 'ok'); }); } }, ico('link'), 'คัดลอกลิงก์เว็บแอป (สำหรับผู้ใช้ที่ล็อกอิน)') : null));
   m.setActions([{ label: 'ปิด' }, {
     label: 'บันทึกตั้งค่า', kind: 'pri', onClick: function (b) {
-      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, footerText: f.footerText.value, loginBgDim: +f.loginBgDim.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
+      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, footerText: f.footerText.value, shareBaseUrl: f.shareBaseUrl.value, loginBgDim: +f.loginBgDim.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
       b.disabled = true;
       api('api_saveConfig', payload).then(function (c) { S.cfg = c; document.title = S.cfg.appTitle; $('#appTitle').textContent = S.cfg.appTitle; FP.applyFooter(); FP.startPolling(); FP.paint(); toast('บันทึกตั้งค่าแล้ว', 'ok'); m.close(); })
         .catch(function (e) { toast(e.message, 'err'); b.disabled = false; });
