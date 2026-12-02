@@ -1221,6 +1221,7 @@ function setTheme(t, fromServer) {
   t = t === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', t);
   if (window.FPStore) window.FPStore.set('fp_theme', t);
+  try { if (window.top !== window) window.top.postMessage({ fpTheme: t }, '*'); } catch (e) { }   // ให้หน้าเว็บที่ฝังแอปจำธีมไว้อีกชั้น
   var m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t === 'light' ? '#f3f1ec' : '#0b0c10');
   if (!fromServer && S.user && S.user.id && !S.user.share && AUTH.token) { callApi(true, 'api_setPref', ['theme', t]).catch(function () { }); }
   emit('theme');

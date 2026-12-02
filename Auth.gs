@@ -176,6 +176,17 @@ function lockedMsg_(untilMs) {
   return 'พยายามเข้าสู่ระบบผิดหลายครั้ง – ลองใหม่อีกครั้งใน ' + m + ' นาที';
 }
 
+/** ภาพพื้นหลังหน้าล็อกอิน – ฟังก์ชันสาธารณะ (ก่อนล็อกอิน) คืนได้เฉพาะภาพที่ผู้ดูแลตั้งไว้ ไม่รับพารามิเตอร์ */
+function api_loginBg() {
+  var cfg = getConfig_();
+  var id = String(cfg.loginBgFileId || '');
+  if (!id) return null;
+  try {
+    var dim = Math.max(0, Math.min(80, Math.round(num_(cfg.loginBgDim, 45))));
+    return { v: id, dim: dim, dataUrl: fileToDataUrl_(id) };
+  } catch (e) { return null; }
+}
+
 /** เข้าสู่ระบบ – ฟังก์ชันสาธารณะเดียวที่ไม่ต้องมีโทเค็น */
 function api_login(username, password, remember) {
   username = String(username === undefined || username === null ? '' : username).trim();
@@ -268,6 +279,8 @@ function apiTable_() {
     api_replaceIcon: [api_replaceIcon_, 'editor', false],
     api_restoreIcon: [api_restoreIcon_, 'editor', false],
     api_saveConfig: [api_saveConfig_, 'admin', false],
+    api_setLoginBg: [api_setLoginBg_, 'admin', false],
+    api_clearLoginBg: [api_clearLoginBg_, 'admin', false],
     api_setPref: [api_setPref_, 'viewer', false],
     api_refreshSummary: [api_refreshSummary_, 'editor', false],
     api_saveExport: [api_saveExport_, 'editor', false],

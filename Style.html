@@ -236,6 +236,25 @@ body.viewer .only-edit,body:not(.admin) .only-admin,body:not(.real-admin) .only-
 body.phone #btnMode{display:none!important}
 #btnMode{flex:none}#btnMode.on{background:var(--lime);color:#0b0c10;border-color:var(--lime)}
 .auth-card{position:relative}.auth-theme{position:absolute;top:0;right:0}
+.bgset{display:grid;grid-template-columns:minmax(180px,260px) 1fr;gap:16px;align-items:start}
+.bgprev{position:relative;aspect-ratio:16/10;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel2) center/cover no-repeat;display:grid;place-items:center;color:var(--ink3);font-size:12px;text-align:center;padding:8px}
+.bgprev .bgshade{position:absolute;inset:0;pointer-events:none}
+.bgprev span{position:relative}
+.bgctl input[type=range]{width:100%;padding:0;height:24px}
+@media (max-width:640px){.bgset{grid-template-columns:1fr}}
+.auth-theme{z-index:3}
+.auth-card .brand-s{margin-top:36px}   /* เว้นแถวบนไว้ให้ตัวสลับสว่าง/มืด ไม่ให้ซ้อนโลโก้ */
+.auth-theme button{height:30px;font-size:12.5px;padding:0 10px;cursor:pointer;color:var(--ink2);font-family:inherit}
+.auth-theme button.on{color:var(--acc-ink)}
+/* ภาพพื้นหลังหน้าล็อกอิน (ตั้งค่าโดยผู้ดูแล) */
+.auth-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat}
+.auth-shade{position:absolute;inset:0;z-index:0;pointer-events:none}
+.auth>.auth-art,.auth>.auth-card{position:relative;z-index:1}
+.auth.has-bg .auth-art{background:transparent}
+.auth.has-bg .auth-art .orb{display:none}
+.auth.has-bg .auth-art::after{opacity:.1}
+.auth.has-bg .auth-card{width:min(440px,calc(100% - 32px));padding:30px 28px 24px;border-radius:22px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.auth.has-bg .auth-theme{top:14px;right:14px}
 body.no-sum .need-sum,body.no-sum #right .tabs button[data-tab=sum],body.no-sum #paneSum{display:none!important}
 body.no-exp .need-exp{display:none!important}
 body.viewer #right .tabs button[data-tab=plan],body.viewer #panePlan{display:none!important}

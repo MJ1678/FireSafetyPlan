@@ -24,7 +24,17 @@
 (function () {
   var base = 'https://script.google.com/macros/s/AKfycbxtuH9gSEF7oBqmh7SoOdsQ42dHD4XHzy1PbWKQM9LbLcUO_siYjxpcF4DXq2MmXpq2/exec';
   // ส่งต่อพารามิเตอร์ เช่น ?s=<ลิงก์ผู้ชม> ไปยังแอป
-  var url = base + (location.search || '');
+  var qs = location.search || '';
+  // จำธีม (สว่าง/มืด) ของเครื่องนี้ไว้ที่หน้านี้อีกชั้น เผื่อเบราว์เซอร์บล็อก storage ในเฟรมของแอป
+  var KEY = 'fp_theme', saved = '';
+  try { saved = localStorage.getItem(KEY) || ''; } catch (e) { }
+  if ((saved === 'light' || saved === 'dark') && !/[?&]theme=/.test(qs)) qs += (qs ? '&' : '?') + 'theme=' + saved;
+  window.addEventListener('message', function (ev) {
+    var okOrigin = /^https:\/\/([a-z0-9-]+\.)*(googleusercontent\.com|google\.com)$/.test(ev.origin || '');
+    var t = ev.data && ev.data.fpTheme;
+    if (okOrigin && (t === 'light' || t === 'dark')) { try { localStorage.setItem(KEY, t); } catch (e) { } }
+  });
+  var url = base + qs;
   document.getElementById('app').src = url;
   var a = document.getElementById('fbl'); a.href = url;
   // แสดงลิงก์สำรองหากแอปยังไม่โหลดภายใน 12 วินาที

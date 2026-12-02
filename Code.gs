@@ -39,6 +39,8 @@ var DEFAULT_CONFIG = {
   projectName: '',
   siteName: '',
   footerText: 'Health, Safety & Environmental',   // ข้อความฟุตเตอร์ (เว้นว่าง = ซ่อนฟุตเตอร์)
+  loginBgFileId: '',   // ไฟล์ภาพพื้นหลังหน้าล็อกอินใน Drive (ว่าง = ใช้พื้นหลังมาตรฐาน)
+  loginBgDim: 45,      // ความเข้มของฟิลเตอร์มืดทับภาพ 0–80 (%)
   sessionHours: 12,
   rememberDays: 30,
   defaultIconUnits: 36,
@@ -63,6 +65,8 @@ function doGet(e) {
   t.shareToken = share;
   var appUrl = ''; try { appUrl = ScriptApp.getService().getUrl() || ''; } catch (e2) { }
   t.appUrl = appUrl;
+  var th = (e && e.parameter && e.parameter.theme) ? String(e.parameter.theme) : '';
+  t.initTheme = (th === 'light' || th === 'dark') ? th : '';   // ธีมที่หน้า GitHub Pages ส่งมา (ใช้เมื่อเครื่องนี้ยังไม่มีค่าที่จำไว้)
   t.appTitle = String(cfg.appTitle || 'Fire Safety Plan Manager');
   t.footerText = String(cfg.footerText === undefined || cfg.footerText === null ? DEFAULT_CONFIG.footerText : cfg.footerText);   // ใช้กับหน้าล็อกอิน (ยังไม่มี bootstrap)
   var out = t.evaluate()
@@ -870,15 +874,45 @@ function api_saveConfig_(obj) {
   var user = requireRole_('admin');
   var lock = lock_();
   try {
-    var allow = ['appTitle', 'projectName', 'siteName', 'footerText', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds', 'sessionHours', 'rememberDays'];
+    var allow = ['appTitle', 'projectName', 'siteName', 'footerText', 'loginBgDim', 'defaultIconUnits', 'coverageRadiusM', 'refreshSeconds', 'sessionHours', 'rememberDays'];
     allow.forEach(function (k) {
       if (obj[k] === undefined) return;
       var v = obj[k];
       if (k === 'sessionHours') v = Math.max(1, Math.min(168, num_(v, 12)));
       if (k === 'rememberDays') v = Math.max(1, Math.min(365, num_(v, 30)));
+      if (k === 'loginBgDim') v = Math.max(0, Math.min(80, Math.round(num_(v, 45))));
       setConfigValue_(k, typeof v === 'number' ? v : (k === 'footerText' ? str_(v, 80).replace(/^\s+|\s+$/g, '') : str_(v, 200)));
     });
     log_(user, 'saveConfig', '', Object.keys(obj).join(','));
+    return getConfig_();
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- ภาพพื้นหลังหน้าล็อกอิน (admin ตั้งค่า, เก็บใน Drive) ---------- */
+function api_setLoginBg_(dataUrl) {
+  var user = requireRole_('admin');
+  var p = parseDataUrl_(dataUrl);
+  if (!/^image\/(jpeg|png|webp)$/.test(p.mime)) throw new Error('รองรับเฉพาะไฟล์ภาพ JPG, PNG หรือ WebP');
+  if (p.b64.length > 6 * 1024 * 1024) throw new Error('ภาพใหญ่เกินไป กรุณาลดขนาดภาพก่อนอัปโหลด');
+  var lock = lock_();
+  try {
+    var old = getConfig_().loginBgFileId;
+    var id = saveImage_('loginbg', 'login-background', dataUrl);
+    setConfigValue_('loginBgFileId', id);
+    if (old) trashFile_(old);
+    log_(user, 'setLoginBg', '', id);
+    return { dataUrl: fileToDataUrl_(id), cfg: getConfig_() };
+  } finally { lock.releaseLock(); }
+}
+
+function api_clearLoginBg_() {
+  var user = requireRole_('admin');
+  var lock = lock_();
+  try {
+    var old = getConfig_().loginBgFileId;
+    setConfigValue_('loginBgFileId', '');
+    if (old) trashFile_(old);
+    log_(user, 'clearLoginBg', '', '');
     return getConfig_();
   } finally { lock.releaseLock(); }
 }

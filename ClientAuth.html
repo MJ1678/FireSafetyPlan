@@ -38,6 +38,43 @@ function pwField(id, label, o) {
   return { input: inp, el: h('div', { class: 'fld' }, h('label', { for: id, text: label }), h('div', { class: 'pw' }, inp, eye)) };
 }
 
+/** ปุ่มสลับสว่าง/มืดบนหน้าล็อกอิน: ไฮไลต์โหมดปัจจุบัน (ค่าที่จำไว้ต่อเครื่อง) */
+function syncLoginTheme() {
+  var seg = $('#lgThemeSeg'); if (!seg) return;
+  var cur = FP.theme();
+  [].forEach.call(seg.querySelectorAll('button'), function (b) { var on = b.getAttribute('data-mode') === cur; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+}
+FP.on('theme', syncLoginTheme);
+
+/** ภาพพื้นหลังหน้าล็อกอิน: แสดงจากแคชในเครื่องทันที แล้วตรวจกับเซิร์ฟเวอร์ว่าเปลี่ยนหรือไม่ */
+var LOGIN_BG_KEY = 'fp_loginbg';
+function paintLoginBg(bg) {
+  var el = $('#lgBg'), sh = $('#lgShade'), root = loginEl; if (!el || !sh || !root) return;
+  if (bg && bg.dataUrl) {
+    el.style.backgroundImage = 'url("' + bg.dataUrl + '")';
+    var d = Math.max(0, Math.min(80, +bg.dim || 0));
+    sh.style.background = 'rgba(8,9,12,' + (d / 100) + ')';
+    el.hidden = false; sh.hidden = false; root.classList.add('has-bg');
+  } else { el.hidden = true; sh.hidden = true; el.style.backgroundImage = ''; root.classList.remove('has-bg'); }
+}
+function loadLoginBg() {
+  var cached = null;
+  try { cached = JSON.parse(localStorage.getItem(LOGIN_BG_KEY) || 'null'); } catch (e) { }
+  if (cached && cached.dataUrl) paintLoginBg(cached);
+  try {
+    google.script.run.withSuccessHandler(function (r) {
+      if (!loginEl) return;
+      if (r && r.dataUrl) {
+        if (!cached || cached.v !== r.v || cached.dim !== r.dim) paintLoginBg(r);
+        try { localStorage.setItem(LOGIN_BG_KEY, JSON.stringify(r)); } catch (e) { }
+      } else {
+        paintLoginBg(null);
+        try { localStorage.removeItem(LOGIN_BG_KEY); } catch (e) { }
+      }
+    }).withFailureHandler(function () { }).api_loginBg();
+  } catch (e) { }
+}
+
 function showLoginUi(opts) {
   opts = opts || {};
   if (loginEl) { if (opts.notice) { var n = loginEl.querySelector('.notice'); if (n) { n.textContent = opts.notice; n.hidden = false; } } return; }
@@ -69,6 +106,7 @@ function showLoginUi(opts) {
     });
   };
   loginEl = h('div', { class: 'auth', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'เข้าสู่ระบบ' },
+    h('div', { class: 'auth-bg', id: 'lgBg', 'aria-hidden': 'true', hidden: true }), h('div', { class: 'auth-shade', id: 'lgShade', 'aria-hidden': 'true', hidden: true }),
     h('div', { class: 'auth-art', 'aria-hidden': 'true' },
       h('div', { class: 'orb o1' }), h('div', { class: 'orb o2' }), h('div', { class: 'grain' }),
       h('div', { class: 'art-copy' },
@@ -77,11 +115,14 @@ function showLoginUi(opts) {
         h('p', { text: 'วางตำแหน่งประตูหนีไฟ ตู้ Fire Hose และถังดับเพลิงบนแปลน พร้อมสรุปจำนวนรายชั้น' }),
         h('div', { class: 'art-chips' }, h('span', { text: 'แปลนหลายชั้น' }), h('span', { text: 'ลิงก์ผู้ชม' }), h('span', { text: 'ส่งออก PDF' })))),
     h('div', { class: 'auth-card' },
-      h('button', { type: 'button', class: 'btn icon auth-theme', id: 'lgTheme', title: 'สลับธีมมืด/สว่าง (จำไว้ในเครื่องนี้)', 'aria-label': 'สลับธีม', onclick: function () { FP.toggleTheme(); } }, ico('palette')),
+      h('div', { class: 'seg auth-theme', id: 'lgThemeSeg', role: 'group', 'aria-label': 'โหมดการแสดงผล (จำไว้ในเครื่องนี้)', title: 'โหมดการแสดงผล — จำไว้ในเครื่องนี้' },
+        h('button', { type: 'button', id: 'lgLight', 'data-mode': 'light', onclick: function () { FP.setTheme('light'); } }, h('span', { 'aria-hidden': 'true', text: '☀ ' }), 'สว่าง'),
+        h('button', { type: 'button', id: 'lgDark', 'data-mode': 'dark', onclick: function () { FP.setTheme('dark'); } }, h('span', { 'aria-hidden': 'true', text: '☾ ' }), 'มืด')),
       h('div', { class: 'brand-s' }, FP.logoImg(92, 'card') || h('span', { class: 'logo', text: '🔥' })),
       h('h2', { text: 'เข้าสู่ระบบ' }), h('p', { class: 'muted', text: 'ใช้บัญชีที่ผู้ดูแลระบบสร้างให้' }), form,
       h('p', { class: 'foot hse', hidden: !window.FOOTER_TEXT, text: window.FOOTER_TEXT || '' })));
   $('#authRoot').appendChild(loginEl);
+  syncLoginTheme(); loadLoginBg();
   $('#loading').hidden = true;
   setTimeout(function () { user.focus(); }, 30);
 }
@@ -240,6 +281,23 @@ function checkList(items, selected, o) {
 }
 function floorItems() { return S.floors.map(function (f) { return { id: f.id, label: f.name + (f.group ? '  ·  ' + f.group : '') }; }); }
 
+/** ย่อภาพฝั่งเครื่องก่อนอัปโหลด → data URL (JPEG) */
+FP.fitImage = function (file, maxSide, q) {
+  return new Promise(function (res, rej) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      try {
+        var w = img.naturalWidth, hh = img.naturalHeight, sc = Math.min(1, maxSide / Math.max(w, hh));
+        var cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(hh * sc));
+        var cx = cv.getContext('2d'); cx.fillStyle = '#000'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url); res(cv.toDataURL('image/jpeg', q || 0.82));
+      } catch (e) { URL.revokeObjectURL(url); rej(e); }
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('เปิดไฟล์ภาพไม่ได้')); };
+    img.src = url;
+  });
+};
+
 FP.openSettings = function () {
   if (!FP.isAdmin()) return toast('ต้องเป็นผู้ดูแล (admin) จึงเข้าตั้งค่าได้', 'err');
   var host = h('div');
@@ -267,6 +325,53 @@ function paneGeneral(pane, m) {
     h('div', null, h('label', { class: 'f', text: 'รัศมีครอบคลุมถังดับเพลิง (ม.)' }), f.coverageRadiusM), h('div', null, h('label', { class: 'f', text: 'ซิงก์จาก Sheet ทุก (วินาที, 0=ปิด)' }), f.refreshSeconds),
     h('div', null, h('label', { class: 'f', text: 'อายุการเข้าสู่ระบบ (ชั่วโมง)' }), f.sessionHours), h('div', null, h('label', { class: 'f', text: 'อายุเมื่อติ๊ก "จำฉันไว้" (วัน)' }), f.rememberDays)),
     h('p', { class: 'muted small', text: 'หน่วยขนาดไอคอน: ด้านที่ยาวที่สุดของภาพแปลน = 2000 หน่วย (ทำให้ขนาดสม่ำเสมอแม้เปลี่ยนความละเอียดแปลน)' }));
+  /* ---- ภาพพื้นหลังหน้าล็อกอิน ---- */
+  var hasBg = !!cfg.loginBgFileId;
+  var bgPrev = h('div', { id: 'bgPrev', class: 'bgprev' });
+  var bgState = h('div', { class: 'muted small', id: 'bgState' });
+  var bgFile = h('input', { type: 'file', id: 'bgFile', accept: 'image/jpeg,image/png,image/webp', hidden: true });
+  var bgPick = h('button', { type: 'button', class: 'btn', id: 'bgPick' }, ico('plus'), hasBg ? 'เปลี่ยนภาพ…' : 'เลือกภาพ…');
+  var bgDel = h('button', { type: 'button', class: 'btn danger', id: 'bgDel', hidden: !hasBg }, 'ลบภาพ');
+  var dimVal = h('b', { id: 'bgDimVal' });
+  f.loginBgDim = h('input', { type: 'range', id: 'bgDim', min: 0, max: 80, step: 5 });
+  f.loginBgDim.value = cfg.loginBgDim === undefined || cfg.loginBgDim === '' ? 45 : cfg.loginBgDim;
+  function paintPrev(url) {
+    bgPrev.style.backgroundImage = url ? 'url("' + url + '")' : '';
+    bgPrev.classList.toggle('has', !!url);
+    bgLbl.hidden = !!url;
+    bgShade.style.background = 'rgba(8,9,12,' + (+f.loginBgDim.value / 100) + ')'; bgShade.hidden = !url;
+    bgDel.hidden = !url; bgPick.lastChild.textContent = url ? 'เปลี่ยนภาพ…' : 'เลือกภาพ…';
+    bgState.textContent = url ? 'ภาพปัจจุบันของหน้าล็อกอิน (เก็บใน Google Drive) — เห็นได้ก่อนเข้าสู่ระบบ' : '';
+  }
+  var bgShade = h('div', { class: 'bgshade', hidden: true }), bgLbl = h('span', { text: 'ยังไม่ได้ตั้งภาพ (ใช้พื้นหลังมาตรฐาน)' });
+  bgPrev.appendChild(bgShade); bgPrev.appendChild(bgLbl);
+  function syncDim() { dimVal.textContent = f.loginBgDim.value + '%'; bgShade.style.background = 'rgba(8,9,12,' + (+f.loginBgDim.value / 100) + ')'; }
+  f.loginBgDim.addEventListener('input', syncDim);
+  paintPrev(null); syncDim();
+  if (hasBg) { try { google.script.run.withSuccessHandler(function (r) { if (r && r.dataUrl) paintPrev(r.dataUrl); }).withFailureHandler(function () { }).api_loginBg(); } catch (e) { } }
+  bgPick.onclick = function () { bgFile.click(); };
+  bgFile.addEventListener('change', function () {
+    var file = bgFile.files && bgFile.files[0]; bgFile.value = '';
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return toast('รองรับเฉพาะไฟล์ JPG, PNG หรือ WebP', 'err');
+    bgPick.disabled = true; bgState.textContent = 'กำลังย่อและอัปโหลดภาพ…';
+    FP.fitImage(file, 1920, 0.82).then(function (dataUrl) { return api('api_setLoginBg', dataUrl); })
+      .then(function (r) { S.cfg = r.cfg; paintPrev(r.dataUrl); try { localStorage.removeItem('fp_loginbg'); } catch (e) { } toast('ตั้งภาพพื้นหลังหน้าล็อกอินแล้ว', 'ok'); })
+      .catch(function (e) { toast(e.message, 'err'); bgState.textContent = ''; })
+      .then(function () { bgPick.disabled = false; });
+  });
+  bgDel.onclick = function () {
+    bgDel.disabled = true;
+    api('api_clearLoginBg').then(function (c) { S.cfg = c; paintPrev(null); try { localStorage.removeItem('fp_loginbg'); } catch (e) { } toast('ลบภาพพื้นหลังแล้ว', 'ok'); })
+      .catch(function (e) { toast(e.message, 'err'); }).then(function () { bgDel.disabled = false; });
+  };
+  pane.appendChild(h('h4', { text: 'พื้นหลังหน้าล็อกอิน', style: { margin: '16px 0 6px' } }));
+  pane.appendChild(h('div', { class: 'bgset' }, bgPrev,
+    h('div', { class: 'bgctl' },
+      h('div', { class: 'row wrap' }, bgPick, bgDel, bgFile),
+      h('label', { class: 'f', style: { marginTop: '10px' } }, 'ความเข้มของฟิลเตอร์มืดทับภาพ ', dimVal), f.loginBgDim,
+      bgState,
+      h('p', { class: 'muted small', text: 'รองรับ JPG/PNG/WebP — ระบบย่อภาพให้อัตโนมัติ (ด้านยาวไม่เกิน 1920 พิกเซล) ภาพอัปโหลดมีผลทันที ส่วนความเข้มให้กด “บันทึกตั้งค่า” • ฟิลเตอร์มืดช่วยให้ตัวอักษรบนภาพอ่านง่าย' }))));
   pane.appendChild(h('h4', { text: 'เครื่องมือ', style: { margin: '16px 0 6px' } }));
   pane.appendChild(h('div', { class: 'row wrap' },
     h('button', { class: 'btn', onclick: function (e) { var b = e.currentTarget; b.disabled = true; api('api_refreshSummary').then(function () { toast('รีเฟรชชีต Summary แล้ว', 'ok'); }).catch(function (er) { toast(er.message, 'err'); }).then(function () { b.disabled = false; }); } }, ico('sheet'), 'รีเฟรชชีต Summary ใน Google Sheet'),
@@ -274,7 +379,7 @@ function paneGeneral(pane, m) {
     S.webAppUrl ? h('button', { class: 'btn', onclick: function () { copyText(S.webAppUrl).then(function () { toast('คัดลอกลิงก์เว็บแอปแล้ว', 'ok'); }); } }, ico('link'), 'คัดลอกลิงก์เว็บแอป (สำหรับผู้ใช้ที่ล็อกอิน)') : null));
   m.setActions([{ label: 'ปิด' }, {
     label: 'บันทึกตั้งค่า', kind: 'pri', onClick: function (b) {
-      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, footerText: f.footerText.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
+      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, footerText: f.footerText.value, loginBgDim: +f.loginBgDim.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
       b.disabled = true;
       api('api_saveConfig', payload).then(function (c) { S.cfg = c; document.title = S.cfg.appTitle; $('#appTitle').textContent = S.cfg.appTitle; FP.applyFooter(); FP.startPolling(); FP.paint(); toast('บันทึกตั้งค่าแล้ว', 'ok'); m.close(); })
         .catch(function (e) { toast(e.message, 'err'); b.disabled = false; });
