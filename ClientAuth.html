@@ -1,0 +1,438 @@
+<script>
+/* =====================================================================
+ *  ClientAuth – หน้าล็อกอิน · เปลี่ยนรหัสผ่าน · เมนูผู้ใช้ · ตั้งค่า (ผู้ใช้/สิทธิ์/ลิงก์ผู้ชม)
+ * ===================================================================*/
+(function () {
+'use strict';
+var FP = window.FP;
+var S = FP.S, $ = FP.$, $$ = FP.$$, h = FP.h, ico = FP.ico, api = FP.api, toast = FP.toast, AUTH = FP.AUTH;
+var modal = function (o) { return FP.modal(o); };
+
+function tokenExp(tk) { var p = String(tk || '').split('.'); return p.length === 4 ? Number(p[1]) || 0 : 0; }
+function copyText(text) {
+  function fallback() {
+    var ta = h('textarea', { style: { position: 'fixed', left: '-999px', top: '0' } }); ta.value = text; document.body.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand('copy'); } catch (e) { } ta.remove(); return ok;
+  }
+  return new Promise(function (res) {
+    try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { res(true); }, function () { res(fallback()); }); } catch (e) { }
+    res(fallback());
+  });
+}
+FP.copyText = copyText;
+function genPassword() {
+  var L = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ', D = '23456789', all = L + D, a = new Uint32Array(14), out = '';
+  (window.crypto || window.msCrypto).getRandomValues(a);
+  for (var i = 0; i < 12; i++) out += all.charAt(a[i] % all.length);
+  return out.substring(0, 10) + L.charAt(a[12] % L.length) + D.charAt(a[13] % D.length);
+}
+function pwHint(p) { p = String(p || ''); if (p.length < 8) return 'อย่างน้อย 8 ตัวอักษร'; if (!/[A-Za-z฀-๿]/.test(p) || !/[0-9]/.test(p)) return 'ต้องมีทั้งตัวอักษรและตัวเลข'; return ''; }
+function roleLabel(r) { return { admin: 'ผู้ดูแล', editor: 'ผู้แก้ไข', viewer: 'ผู้ชม' }[r] || r; }
+
+/* ------------------------------------------------------------ login screen */
+var loginEl = null, loginWaiters = [];
+function pwField(id, label, o) {
+  o = o || {};
+  var inp = h('input', { type: 'password', id: id, autocomplete: o.autocomplete || 'current-password', placeholder: o.placeholder || '', spellcheck: 'false' });
+  var eye = h('button', { type: 'button', class: 'eye', tabindex: '-1', title: 'แสดง/ซ่อนรหัสผ่าน', 'aria-label': 'แสดงหรือซ่อนรหัสผ่าน', onclick: function () { inp.type = inp.type === 'password' ? 'text' : 'password'; eye.classList.toggle('on', inp.type === 'text'); } }, ico('eye'));
+  return { input: inp, el: h('div', { class: 'fld' }, h('label', { for: id, text: label }), h('div', { class: 'pw' }, inp, eye)) };
+}
+
+function showLoginUi(opts) {
+  opts = opts || {};
+  if (loginEl) { if (opts.notice) { var n = loginEl.querySelector('.notice'); if (n) { n.textContent = opts.notice; n.hidden = false; } } return; }
+  var user = h('input', { type: 'text', id: 'lgUser', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'ชื่อผู้ใช้' });
+  var pw = pwField('lgPass', 'รหัสผ่าน', { placeholder: '••••••••' });
+  var rem = h('input', { type: 'checkbox', id: 'lgRem' });
+  var err = h('div', { class: 'err', role: 'alert', hidden: true });
+  var notice = h('div', { class: 'notice', hidden: !opts.notice, text: opts.notice || '' });
+  var btn = h('button', { class: 'btn pri lg', type: 'submit' }, 'เข้าสู่ระบบ');
+  var form = h('form', { class: 'lgform', novalidate: true }, notice,
+    h('div', { class: 'fld' }, h('label', { for: 'lgUser', text: 'ชื่อผู้ใช้' }), user), pw.el,
+    h('label', { class: 'row small remember' }, rem, 'จำฉันไว้ในอุปกรณ์นี้', h('span', { class: 'muted', id: 'lgRemDays' })), err, btn);
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    if (!user.value.trim() || !pw.input.value) { err.textContent = 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน'; err.hidden = false; return; }
+    btn.disabled = true; btn.textContent = 'กำลังตรวจสอบ…'; err.hidden = true;
+    var password = pw.input.value;
+    FP.apiLogin(user.value.trim(), password, rem.checked).then(function (r) {
+      FP.saveToken(r.token, r.expires, rem.checked);
+      var prev = S.user && S.user.id;
+      var done = function () {
+        var w = loginWaiters; loginWaiters = []; var el = loginEl; loginEl = null; if (el) el.remove();
+        w.forEach(function (f) { f(r.user, prev); });
+      };
+      if (r.user.mustChange) return FP.forceChangePassword(password).then(done);
+      done();
+    }).catch(function (e2) {
+      pw.input.value = ''; err.textContent = e2.message; err.hidden = false; btn.disabled = false; btn.textContent = 'เข้าสู่ระบบ'; pw.input.focus();
+    });
+  };
+  loginEl = h('div', { class: 'auth', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'เข้าสู่ระบบ' },
+    h('div', { class: 'auth-art', 'aria-hidden': 'true' },
+      h('div', { class: 'orb o1' }), h('div', { class: 'orb o2' }), h('div', { class: 'grain' }),
+      h('div', { class: 'art-copy' },
+        FP.logoImg(150, 'hero') || h('div', { class: 'logo-big', text: '🔥' }),
+        h('h1', null, 'Fire Safety', h('br'), 'Plan Manager'),
+        h('p', { text: 'วางตำแหน่งประตูหนีไฟ ตู้ Fire Hose และถังดับเพลิงบนแปลน พร้อมสรุปจำนวนรายชั้น' }),
+        h('div', { class: 'art-chips' }, h('span', { text: 'แปลนหลายชั้น' }), h('span', { text: 'ลิงก์ผู้ชม' }), h('span', { text: 'ส่งออก PDF' })))),
+    h('div', { class: 'auth-card' },
+      h('button', { type: 'button', class: 'btn icon auth-theme', id: 'lgTheme', title: 'สลับธีมมืด/สว่าง (จำไว้ในเครื่องนี้)', 'aria-label': 'สลับธีม', onclick: function () { FP.toggleTheme(); } }, ico('palette')),
+      h('div', { class: 'brand-s' }, FP.logoImg(92, 'card') || h('span', { class: 'logo', text: '🔥' })),
+      h('h2', { text: 'เข้าสู่ระบบ' }), h('p', { class: 'muted', text: 'ใช้บัญชีที่ผู้ดูแลระบบสร้างให้' }), form,
+      h('p', { class: 'foot hse' }, h('i'), 'Health, Safety & Environmental')));
+  $('#authRoot').appendChild(loginEl);
+  $('#loading').hidden = true;
+  setTimeout(function () { user.focus(); }, 30);
+}
+
+/** แสดงหน้าล็อกอิน → resolve เมื่อเข้าสู่ระบบสำเร็จ (และเปลี่ยนรหัสผ่านแล้วหากถูกบังคับ) */
+FP.login = function (opts) {
+  return new Promise(function (res) { loginWaiters.push(function (u) { res(u); }); showLoginUi(opts); });
+};
+
+/* ------------------------------------------------- เซสชันหมดอายุระหว่างใช้งาน */
+var relogging = false;
+FP.onAuthLost = function () {
+  if (relogging || loginEl) return;
+  relogging = true; FP.AUTH.token = ''; FP.clearStoredToken();
+  var prevId = S.user && S.user.id;
+  FP.login({ notice: 'เซสชันหมดอายุ – กรุณาเข้าสู่ระบบอีกครั้ง (งานที่ยังไม่บันทึกจะถูกเก็บไว้และบันทึกต่อให้)' }).then(function (u) {
+    relogging = false;
+    if (prevId && u.id !== prevId) { FP.logout(true); return; }
+    S.user = Object.assign(S.user, u); renderChip();
+    toast('เข้าสู่ระบบแล้ว', 'ok'); FP.flush(); FP.pollOnce(true); FP.startPolling();
+  });
+};
+
+FP.onShareError = function (code) {
+  var root = $('#authRoot'); root.innerHTML = '';
+  $('#loading').hidden = true;
+  root.appendChild(h('div', { class: 'auth solo' }, h('div', { class: 'auth-card', style: { margin: 'auto', textAlign: 'center' } },
+    h('div', { class: 'logo-big', text: code === 'SHARE_EXPIRED' ? '⌛' : '🔒' }),
+    h('h2', { text: code === 'SHARE_EXPIRED' ? 'ลิงก์นี้หมดอายุแล้ว' : 'ลิงก์ไม่ถูกต้องหรือถูกยกเลิกแล้ว' }),
+    h('p', { class: 'muted', text: 'กรุณาติดต่อผู้ดูแลระบบเพื่อขอลิงก์ใหม่' }))));
+};
+
+/* ----------------------------------------------------------- เปลี่ยนรหัสผ่าน */
+FP.changePasswordDialog = function (o) {
+  o = o || {};
+  return new Promise(function (res) {
+    var cur = pwField('cpOld', 'รหัสผ่านปัจจุบัน' + (o.forced ? ' (รหัสชั่วคราว)' : ''), { autocomplete: 'current-password' });
+    var n1 = pwField('cpNew', 'รหัสผ่านใหม่', { autocomplete: 'new-password' });
+    var n2 = pwField('cpNew2', 'ยืนยันรหัสผ่านใหม่', { autocomplete: 'new-password' });
+    if (o.current) cur.input.value = o.current;
+    var err = h('div', { class: 'err', hidden: true, role: 'alert' });
+    var body = h('div', null,
+      o.forced ? h('div', { class: 'notice', text: 'เพื่อความปลอดภัย กรุณาตั้งรหัสผ่านใหม่ก่อนเริ่มใช้งาน' }) : null,
+      cur.el, n1.el, n2.el,
+      h('div', { class: 'row', style: { margin: '6px 0' } }, h('button', { class: 'btn sm', type: 'button', onclick: function () { var g = genPassword(); n1.input.value = g; n2.input.value = g; n1.input.type = 'text'; n2.input.type = 'text'; } }, ico('key'), 'สุ่มรหัสผ่านที่แข็งแรง'), h('span', { class: 'muted small', text: 'อย่างน้อย 8 ตัว มีตัวอักษรและตัวเลข' })),
+      err);
+    var m = modal({
+      title: o.forced ? 'ตั้งรหัสผ่านใหม่' : 'เปลี่ยนรหัสผ่าน', width: 440, body: body, sticky: !!o.forced,
+      actions: [].concat(o.forced ? [] : [{ label: 'ยกเลิก' }], [{
+        label: 'บันทึกรหัสผ่านใหม่', kind: 'pri', onClick: function (b) {
+          err.hidden = true;
+          var pe = pwHint(n1.input.value);
+          if (!cur.input.value) { err.textContent = 'กรอกรหัสผ่านปัจจุบัน'; err.hidden = false; return false; }
+          if (pe) { err.textContent = 'รหัสผ่านใหม่: ' + pe; err.hidden = false; return false; }
+          if (n1.input.value !== n2.input.value) { err.textContent = 'รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน'; err.hidden = false; return false; }
+          b.disabled = true;
+          FP.api('api_changePassword', cur.input.value, n1.input.value).then(function (r) {
+            FP.saveToken(r.token, tokenExp(r.token), FP.AUTH.remember);
+            toast('เปลี่ยนรหัสผ่านแล้ว', 'ok'); m.close(true); res(true);
+          }).catch(function (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; });
+          return false;
+        }
+      }])
+    });
+    setTimeout(function () { (o.current ? n1.input : cur.input).focus(); }, 40);
+  });
+};
+var forcing = null;
+FP.forceChangePassword = function (current) {
+  if (forcing) return forcing;
+  forcing = FP.changePasswordDialog({ forced: true, current: current }).then(function () { forcing = null; });
+  return forcing;
+};
+
+/* ---------------------------------------------------------------- user chip */
+var chipMenu = null;
+function closeChipMenu() { if (chipMenu) { chipMenu.remove(); chipMenu = null; document.removeEventListener('pointerdown', chipOutside, true); } }
+function chipOutside(e) { if (chipMenu && !chipMenu.contains(e.target) && !e.target.closest('#userChip')) closeChipMenu(); }
+function renderChip() {
+  var c = $('#userChip'); if (!c) return;
+  var u = S.user || {}, name = u.name || u.email || '';
+  c.hidden = false; c.innerHTML = '';
+  c.className = 'userchip role-' + (u.share ? 'share' : u.role);
+  c.appendChild(h('span', { class: 'av', text: u.share ? '👁' : (name.trim().charAt(0) || '?').toUpperCase() }));
+  c.appendChild(h('span', { class: 'who hide-xl' }, h('b', { text: u.share ? (name || 'ผู้ชม') : name }), h('i', { text: u.share ? 'โหมดผู้ชม' : (FP.isViewing() ? 'ผู้ดูแล · โหมดผู้เข้าชม' : roleLabel(u.role)) })));
+  c.onclick = function (e) {
+    e.stopPropagation();
+    if (chipMenu) return closeChipMenu();
+    var m = h('div', { class: 'pop usermenu' },
+      h('div', { class: 'um-h' }, h('span', { class: 'av lg', text: u.share ? '👁' : (name.trim().charAt(0) || '?').toUpperCase() }), h('div', null, h('b', { text: name || '-' }), h('div', { class: 'muted small', text: u.share ? 'ลิงก์ผู้ชม (อ่านอย่างเดียว)' : roleLabel(u.role) + (u.floors && u.floors.length ? ' • จำกัด ' + u.floors.length + ' ชั้น' : '') }))));
+    if (FP.isRealAdmin()) {
+      m.appendChild(h('div', { class: 'um-lbl small muted', text: 'โหมดการใช้งาน (ผู้ดูแล)' })); m.appendChild(FP.modeSwitch('um-seg', closeChipMenu));
+    }
+    if (FP.setPhoneMode) {
+      var seg = h('div', { class: 'seg um-seg' });
+      [['auto', 'อัตโนมัติ'], ['on', 'โทรศัพท์'], ['off', 'เดสก์ท็อป']].forEach(function (p) {
+        seg.appendChild(h('button', { type: 'button', class: FP.phoneMode() === p[0] ? 'on' : '', onclick: function () { closeChipMenu(); FP.setPhoneMode(p[0]); } }, p[1]));
+      });
+      m.appendChild(h('div', { class: 'um-lbl small muted', text: 'รูปแบบหน้าจอ' })); m.appendChild(seg);
+    }
+    m.appendChild(h('button', { class: 'um-b', onclick: function () { closeChipMenu(); FP.toggleTheme(); } }, ico('palette'), FP.theme() === 'dark' ? 'ใช้ธีมสว่าง' : 'ใช้ธีมมืด'));
+    if (!u.share) {
+      m.appendChild(h('button', { class: 'um-b', onclick: function () { closeChipMenu(); FP.changePasswordDialog({}); } }, ico('key'), 'เปลี่ยนรหัสผ่าน'));
+      m.appendChild(h('button', { class: 'um-b', onclick: function () { closeChipMenu(); FP.logout(); } }, ico('logout'), 'ออกจากระบบ'));
+    }
+    document.body.appendChild(m); chipMenu = m;
+    var r = c.getBoundingClientRect(); m.style.top = (r.bottom + 8) + 'px'; m.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+    setTimeout(function () { document.addEventListener('pointerdown', chipOutside, true); }, 0);
+  };
+}
+FP.renderUserChip = renderChip;
+FP.on('role', function () { closeChipMenu(); renderChip(); });
+FP.toggleTheme = function () { FP.setTheme(FP.theme() === 'dark' ? 'light' : 'dark'); };
+
+/** ตัวสลับ แก้ไข ⇄ ผู้เข้าชม (เฉพาะ admin) – ใช้ทั้งในเมนูผู้ใช้และเมนูเพิ่มเติมของโทรศัพท์ */
+FP.modeSwitch = function (cls, after) {
+  var seg = h('div', { class: 'seg ' + (cls || '') });
+  [['edit', 'โหมดแก้ไข'], ['view', 'โหมดผู้เข้าชม']].forEach(function (p) {
+    seg.appendChild(h('button', { type: 'button', class: (FP.isViewing() ? 'view' : 'edit') === p[0] ? 'on' : '', dataset: { m: p[0] }, onclick: function () { if (after) after(); FP.setViewAs(p[0]); } }, p[1]));
+  });
+  return seg;
+};
+
+FP.logout = function (force) {
+  function go() {
+    FP.clearStoredToken(); FP.AUTH.token = '';
+    var done = function () {
+      var url = (window.APP_URL || '').split('?')[0];
+      try { if (url) { window.open(url, '_top'); return; } } catch (e) { }
+      location.reload();
+    };
+    (FP.idb && FP.idb.clear ? FP.idb.clear() : Promise.resolve()).then(done, done);
+  }
+  if (force || !FP.hasPending()) return go();
+  FP.confirmDialog('ยังมีการแก้ไขที่ยังไม่ถูกบันทึก ออกจากระบบเลยหรือไม่?', { okLabel: 'ออกจากระบบ' }).then(function (ok) { if (ok) go(); });
+};
+
+/* ================================================================== settings */
+function tabsBar(items, onPick) {
+  var bar = h('div', { class: 'mtabs', role: 'tablist' });
+  items.forEach(function (it, i) {
+    bar.appendChild(h('button', { type: 'button', role: 'tab', class: i === 0 ? 'on' : '', dataset: { k: it.k }, onclick: function () { $$('button', bar).forEach(function (b) { b.classList.toggle('on', b === this); }, this); onPick(it.k); } }, it.icon ? ico(it.icon) : null, it.label));
+  });
+  return bar;
+}
+/** รายการติ๊กเลือกหลายรายการ: items [{id,label,color?}], selected [id] */
+function checkList(items, selected, o) {
+  o = o || {}; var sel = {}; (selected || []).forEach(function (x) { sel[x] = true; });
+  var box = h('div', { class: 'checklist' });
+  var cbs = items.map(function (it) {
+    var cb = h('input', { type: 'checkbox', checked: !!sel[it.id] });
+    box.appendChild(h('label', { class: 'row small' }, cb, it.color ? h('i', { class: 'dotc', style: { background: it.color } }) : null, it.label));
+    return { id: it.id, cb: cb };
+  });
+  return { el: box, get: function () { return cbs.filter(function (x) { return x.cb.checked; }).map(function (x) { return x.id; }); }, all: function (v) { cbs.forEach(function (x) { x.cb.checked = v; }); } };
+}
+function floorItems() { return S.floors.map(function (f) { return { id: f.id, label: f.name + (f.group ? '  ·  ' + f.group : '') }; }); }
+
+FP.openSettings = function () {
+  if (!FP.isAdmin()) return toast('ต้องเป็นผู้ดูแล (admin) จึงเข้าตั้งค่าได้', 'err');
+  var host = h('div');
+  var pane = h('div', { class: 'mpane' });
+  var tabs = tabsBar([{ k: 'gen', label: 'ทั่วไป', icon: 'settings' }, { k: 'users', label: 'ผู้ใช้และสิทธิ์', icon: 'users' }, { k: 'share', label: 'ลิงก์ผู้ชม', icon: 'link' }], pick);
+  host.appendChild(tabs); host.appendChild(pane);
+  var m = modal({ title: 'ตั้งค่า', width: 860, body: host, actions: [{ label: 'ปิด' }] });
+  function pick(k) { pane.innerHTML = ''; m.setActions([{ label: 'ปิด' }]); ({ gen: paneGeneral, users: paneUsers, share: paneShares })[k](pane, m); }
+  pick('gen');
+};
+
+function paneGeneral(pane, m) {
+  var cfg = S.cfg;
+  var f = {
+    appTitle: h('input', { type: 'text', value: cfg.appTitle || '' }), projectName: h('input', { type: 'text', value: cfg.projectName || '' }), siteName: h('input', { type: 'text', value: cfg.siteName || '' }),
+    defaultIconUnits: h('input', { type: 'number', min: 8, max: 200, value: cfg.defaultIconUnits || 36 }), coverageRadiusM: h('input', { type: 'number', min: 1, value: cfg.coverageRadiusM || 20 }),
+    refreshSeconds: h('input', { type: 'number', min: 0, value: cfg.refreshSeconds || 60 }),
+    sessionHours: h('input', { type: 'number', min: 1, max: 168, value: cfg.sessionHours || 12 }), rememberDays: h('input', { type: 'number', min: 1, max: 365, value: cfg.rememberDays || 30 })
+  };
+  pane.appendChild(h('div', { class: 'grid2' },
+    h('div', null, h('label', { class: 'f', text: 'ชื่อแอป' }), f.appTitle), h('div', null, h('label', { class: 'f', text: 'ชื่อโครงการ (ขึ้นบนรายงาน)' }), f.projectName),
+    h('div', null, h('label', { class: 'f', text: 'สถานที่/อาคาร' }), f.siteName), h('div', null, h('label', { class: 'f', text: 'ขนาดไอคอนเริ่มต้น (หน่วย)' }), f.defaultIconUnits),
+    h('div', null, h('label', { class: 'f', text: 'รัศมีครอบคลุมถังดับเพลิง (ม.)' }), f.coverageRadiusM), h('div', null, h('label', { class: 'f', text: 'ซิงก์จาก Sheet ทุก (วินาที, 0=ปิด)' }), f.refreshSeconds),
+    h('div', null, h('label', { class: 'f', text: 'อายุการเข้าสู่ระบบ (ชั่วโมง)' }), f.sessionHours), h('div', null, h('label', { class: 'f', text: 'อายุเมื่อติ๊ก "จำฉันไว้" (วัน)' }), f.rememberDays)),
+    h('p', { class: 'muted small', text: 'หน่วยขนาดไอคอน: ด้านที่ยาวที่สุดของภาพแปลน = 2000 หน่วย (ทำให้ขนาดสม่ำเสมอแม้เปลี่ยนความละเอียดแปลน)' }));
+  pane.appendChild(h('h4', { text: 'เครื่องมือ', style: { margin: '16px 0 6px' } }));
+  pane.appendChild(h('div', { class: 'row wrap' },
+    h('button', { class: 'btn', onclick: function (e) { var b = e.currentTarget; b.disabled = true; api('api_refreshSummary').then(function () { toast('รีเฟรชชีต Summary แล้ว', 'ok'); }).catch(function (er) { toast(er.message, 'err'); }).then(function () { b.disabled = false; }); } }, ico('sheet'), 'รีเฟรชชีต Summary ใน Google Sheet'),
+    h('button', { class: 'btn', onclick: function () { FP.idb.clear().then(function () { FP.IMG_CACHE.clear(); toast('ล้างแคชภาพแล้ว', 'ok'); }); } }, 'ล้างแคชภาพแปลนในเครื่องนี้'),
+    S.webAppUrl ? h('button', { class: 'btn', onclick: function () { copyText(S.webAppUrl).then(function () { toast('คัดลอกลิงก์เว็บแอปแล้ว', 'ok'); }); } }, ico('link'), 'คัดลอกลิงก์เว็บแอป (สำหรับผู้ใช้ที่ล็อกอิน)') : null));
+  m.setActions([{ label: 'ปิด' }, {
+    label: 'บันทึกตั้งค่า', kind: 'pri', onClick: function (b) {
+      var payload = { appTitle: f.appTitle.value, projectName: f.projectName.value, siteName: f.siteName.value, defaultIconUnits: +f.defaultIconUnits.value || 36, coverageRadiusM: +f.coverageRadiusM.value || 20, refreshSeconds: +f.refreshSeconds.value || 0, sessionHours: +f.sessionHours.value || 12, rememberDays: +f.rememberDays.value || 30 };
+      b.disabled = true;
+      api('api_saveConfig', payload).then(function (c) { S.cfg = c; document.title = S.cfg.appTitle; $('#appTitle').textContent = S.cfg.appTitle; FP.startPolling(); FP.paint(); toast('บันทึกตั้งค่าแล้ว', 'ok'); m.close(); })
+        .catch(function (e) { toast(e.message, 'err'); b.disabled = false; });
+      return false;
+    }
+  }]);
+}
+
+/* ------------------------------------------------------------ users pane */
+function paneUsers(pane) {
+  var box = h('div'); var users = [];
+  pane.appendChild(h('div', { class: 'callout' }, ico('info'),
+    h('div', null, h('b', { text: 'สิทธิ์การใช้งาน' }), h('div', { class: 'small', html: '<b>ผู้ชม</b> ดูแปลน/สรุป/รายละเอียดอุปกรณ์ได้อย่างเดียว • <b>ผู้แก้ไข</b> วาง ย้าย แก้ไขจุดติดตั้ง และส่งออก • <b>ผู้ดูแล</b> ทำได้ทุกอย่าง รวมถึงจัดการผู้ใช้ ตั้งค่า และลิงก์ผู้ชม • "ขอบเขตชั้น" ใช้จำกัดให้ผู้ใช้เห็น/แก้เฉพาะบางชั้น' }))));
+  var addBtn = h('button', { class: 'btn pri', onclick: function () { addUserDialog(load); } }, ico('plus'), 'เพิ่มผู้ใช้');
+  pane.appendChild(h('div', { class: 'row', style: { margin: '10px 0' } }, addBtn));
+  pane.appendChild(box);
+  function load() { box.innerHTML = ''; box.appendChild(FP.skeleton(4)); api('api_listUsers').then(function (u) { users = u; draw(); }).catch(function (e) { box.textContent = e.message; }); }
+  function save(u, extra, ok) {
+    return api('api_saveUser', Object.assign({ id: u.id, displayName: u.displayName, role: u.role, active: u.active, floors: u.floors, expires: u.expires }, extra || {}))
+      .then(function (list) { users = list; draw(); if (ok) toast(ok, 'ok'); }).catch(function (e) { toast(e.message, 'err'); load(); });
+  }
+  function draw() {
+    box.innerHTML = '';
+    var t = h('table', { class: 't users' }, h('tr', null, ['ชื่อที่แสดง', 'ชื่อผู้ใช้', 'สิทธิ์', 'ขอบเขตชั้น', 'หมดอายุ', 'ใช้งาน', 'เข้าล่าสุด', ''].map(function (x) { return h('th', { text: x }); })));
+    users.forEach(function (u) {
+      var me = S.user.id === u.id;
+      var role = h('select', { disabled: me, onchange: function (e) { u.role = e.target.value; save(u, null, 'เปลี่ยนสิทธิ์แล้ว'); } }, ['viewer', 'editor', 'admin'].map(function (r) { return h('option', { value: r, text: roleLabel(r) }); })); role.value = u.role;
+      var scope = h('button', { class: 'btn sm', disabled: u.role === 'admin', onclick: function () { pickFloors(u, function (ids) { u.floors = ids; save(u, null, 'บันทึกขอบเขตแล้ว'); }); } }, u.role === 'admin' ? 'ทุกชั้น' : (u.floors && u.floors.length ? u.floors.length + ' ชั้น' : 'ทุกชั้น'));
+      var exp = h('input', { type: 'date', value: u.expires || '', onchange: function (e) { u.expires = e.target.value; save(u, null, 'บันทึกวันหมดอายุแล้ว'); } });
+      var act = h('input', { type: 'checkbox', checked: !!u.active, disabled: me, onchange: function (e) { u.active = e.target.checked; save(u, null, u.active ? 'เปิดใช้งานบัญชีแล้ว' : 'ปิดบัญชีแล้ว'); } });
+      var name = h('input', { type: 'text', value: u.displayName || '', onchange: function (e) { u.displayName = e.target.value.trim() || u.displayName; save(u, null, 'บันทึกชื่อแล้ว'); } });
+      var tr = h('tr', { class: u.active ? '' : 'off' },
+        h('td', null, name), h('td', null, h('code', { text: u.hint || '' }), u.locked ? h('span', { class: 'chip warn', style: { marginLeft: '6px' } }, 'ถูกล็อก') : null, u.mustChange ? h('div', { class: 'muted small', text: 'ยังไม่ได้เปลี่ยนรหัสชั่วคราว' }) : null),
+        h('td', null, role), h('td', null, scope), h('td', null, exp), h('td', { style: { textAlign: 'center' } }, act),
+        h('td', { class: 'small muted', text: u.lastLogin ? String(u.lastLogin).replace('T', ' ').substring(0, 16) : '—' }),
+        h('td', { class: 'acts' },
+          h('button', { class: 'btn sm icon', title: 'รีเซ็ตรหัสผ่าน', onclick: function () { resetPw(u); } }, ico('key')),
+          u.locked ? h('button', { class: 'btn sm', onclick: function () { save(u, { unlock: true }, 'ปลดล็อกแล้ว'); } }, 'ปลดล็อก') : null,
+          h('button', { class: 'btn sm icon danger', title: 'ลบผู้ใช้', disabled: me, onclick: function () {
+            FP.confirmDialog('ลบบัญชี "' + (u.displayName || u.hint) + '" ?', { okLabel: 'ลบ', danger: true }).then(function (ok) { if (ok) api('api_deleteUser', u.id).then(function (l) { users = l; draw(); toast('ลบแล้ว', 'ok'); }).catch(function (e) { toast(e.message, 'err'); }); });
+          } }, ico('trash'))));
+      t.appendChild(tr);
+    });
+    box.appendChild(h('div', { class: 'tablewrap' }, t));
+  }
+  function pickFloors(u, done) {
+    var cl = checkList(floorItems(), u.floors);
+    FP.modal({ title: 'ขอบเขตชั้นของ ' + (u.displayName || u.hint), width: 420, body: h('div', null, h('p', { class: 'muted small', style: { marginTop: 0 }, text: 'ไม่ติ๊กเลย = เข้าถึงได้ทุกชั้น' }), h('div', { class: 'row small', style: { marginBottom: '6px' } }, h('button', { class: 'btn sm', onclick: function () { cl.all(true); } }, 'เลือกทั้งหมด'), h('button', { class: 'btn sm', onclick: function () { cl.all(false); } }, 'ล้าง')), cl.el),
+      actions: [{ label: 'ยกเลิก' }, { label: 'ตกลง', kind: 'pri', onClick: function () { done(cl.get()); } }] });
+  }
+  function resetPw(u) {
+    var pw = genPassword(); var inp = h('input', { type: 'text', value: pw, spellcheck: 'false' });
+    FP.modal({ title: 'รีเซ็ตรหัสผ่าน: ' + (u.displayName || u.hint), width: 420, body: h('div', null, h('p', { class: 'muted small', style: { marginTop: 0 }, text: 'ตั้งรหัสผ่านชั่วคราวใหม่ ผู้ใช้ต้องเปลี่ยนเมื่อเข้าสู่ระบบ และอุปกรณ์ที่ล็อกอินอยู่จะถูกออกจากระบบ' }), h('label', { class: 'f', text: 'รหัสผ่านชั่วคราว' }), h('div', { class: 'row' }, inp, h('button', { class: 'btn sm', onclick: function () { inp.value = genPassword(); } }, 'สุ่มใหม่'), h('button', { class: 'btn sm', onclick: function () { copyText(inp.value).then(function () { toast('คัดลอกแล้ว', 'ok'); }); } }, ico('copy')))),
+      actions: [{ label: 'ยกเลิก' }, { label: 'ตั้งรหัสผ่าน', kind: 'pri', onClick: function (b) {
+        var pe = pwHint(inp.value); if (pe) { toast('รหัสผ่าน: ' + pe, 'err'); return false; }
+        save(u, { password: inp.value, mustChange: true }, 'ตั้งรหัสผ่านแล้ว – แจ้งผู้ใช้: ' + inp.value);
+      } }] });
+  }
+  load();
+}
+
+function addUserDialog(done) {
+  var f = { username: h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', placeholder: 'เช่น somchai หรือ อีเมล' }), name: h('input', { type: 'text', placeholder: 'เช่น สมชาย (ช่างไฟ)' }), pw: h('input', { type: 'text', value: genPassword(), spellcheck: 'false' }) };
+  var role = h('select', null, [['viewer', 'ผู้ชม (ดูอย่างเดียว)'], ['editor', 'ผู้แก้ไข'], ['admin', 'ผู้ดูแล']].map(function (r) { return h('option', { value: r[0], text: r[1] }); })); role.value = 'viewer';
+  var exp = h('input', { type: 'date' }), must = h('input', { type: 'checkbox', checked: true });
+  var cl = checkList(floorItems(), []);
+  var scopeBox = h('div', null, h('label', { class: 'f', text: 'ขอบเขตชั้น (ไม่ติ๊ก = ทุกชั้น)' }), cl.el);
+  role.onchange = function () { scopeBox.hidden = role.value === 'admin'; };
+  var err = h('div', { class: 'err', hidden: true });
+  FP.modal({ title: 'เพิ่มผู้ใช้', width: 520, body: h('div', null,
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ชื่อผู้ใช้ (สำหรับล็อกอิน)' }), f.username), h('div', null, h('label', { class: 'f', text: 'ชื่อที่แสดง' }), f.name),
+      h('div', null, h('label', { class: 'f', text: 'รหัสผ่านชั่วคราว' }), h('div', { class: 'row' }, f.pw, h('button', { class: 'btn sm', type: 'button', onclick: function () { f.pw.value = genPassword(); } }, 'สุ่ม'))), h('div', null, h('label', { class: 'f', text: 'สิทธิ์' }), role),
+      h('div', null, h('label', { class: 'f', text: 'วันหมดอายุบัญชี (ไม่บังคับ)' }), exp), h('div', null, h('label', { class: 'row small', style: { marginTop: '26px' } }, must, 'บังคับเปลี่ยนรหัสผ่านเมื่อเข้าสู่ระบบครั้งแรก'))),
+    scopeBox, err),
+    actions: [{ label: 'ยกเลิก' }, { label: 'สร้างบัญชี', kind: 'pri', onClick: function (b) {
+      err.hidden = true; b.disabled = true;
+      var pwShown = f.pw.value, uname = f.username.value.trim();
+      api('api_saveUser', { username: uname, password: pwShown, displayName: f.name.value.trim() || uname, role: role.value, floors: role.value === 'admin' ? [] : cl.get(), expires: exp.value, mustChange: must.checked })
+        .then(function () {
+          FP.modal({ title: 'สร้างบัญชีแล้ว', width: 440, body: h('div', null, h('p', { text: 'แจ้งข้อมูลนี้ให้ผู้ใช้ (รหัสผ่านจะไม่แสดงอีก):' }), h('div', { class: 'credbox' }, h('div', null, h('span', { class: 'muted', text: 'ชื่อผู้ใช้  ' }), h('b', { text: uname })), h('div', null, h('span', { class: 'muted', text: 'รหัสผ่าน  ' }), h('b', { text: pwShown })))),
+            actions: [{ label: 'คัดลอก', onClick: function () { copyText('ชื่อผู้ใช้: ' + uname + '\nรหัสผ่าน: ' + pwShown).then(function () { toast('คัดลอกแล้ว', 'ok'); }); return false; } }, { label: 'เสร็จสิ้น', kind: 'pri' }] });
+          done();
+        }).catch(function (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; });
+      return false;
+    } }] });
+}
+
+/* ------------------------------------------------------------ share pane */
+function paneShares(pane) {
+  var box = h('div'); var list = [];
+  pane.appendChild(h('div', { class: 'callout' }, ico('info'), h('div', null, h('b', { text: 'ลิงก์ผู้ชม (Viewer link)' }),
+    h('div', { class: 'small', text: 'สร้างลิงก์ให้ผู้รับเหมา/ผู้ตรวจ/ผู้บริหารเปิดดูได้โดยไม่ต้องมีบัญชี เลือกได้ว่าให้เห็นเฉพาะชั้นไหน ชนิดอุปกรณ์ใด และเห็นรายละเอียดมากน้อยแค่ไหน • ลิงก์เป็นแบบอ่านอย่างเดียว ตั้งวันหมดอายุ ปิด หรือสร้างลิงก์ใหม่ (ลิงก์เดิมใช้ไม่ได้ทันที) ได้' }))));
+  pane.appendChild(h('div', { class: 'row', style: { margin: '10px 0' } }, h('button', { class: 'btn pri', onclick: function () { shareEditor(null, load); } }, ico('plus'), 'สร้างลิงก์ผู้ชมใหม่')));
+  pane.appendChild(box);
+  function load() { box.innerHTML = ''; box.appendChild(FP.skeleton(3)); api('api_listShares').then(function (l) { list = l; draw(); }).catch(function (e) { box.textContent = e.message; }); }
+  function scopeText(s) {
+    var fl = s.floors.length ? s.floors.map(function (id) { var f = S.floors.find(function (x) { return x.id === id; }); return f ? f.name : '?'; }).join(', ') : 'ทุกชั้น';
+    var cats = s.cats.length ? s.cats.map(function (id) { var c = S.cats.find(function (x) { return x.id === id; }); return c ? c.name : '?'; }).join(', ') : 'ทุกหมวด';
+    return fl + '  •  ' + cats + (s.types.length ? '  •  เฉพาะ ' + s.types.length + ' ชนิด' : '');
+  }
+  function draw() {
+    box.innerHTML = '';
+    if (!list.length) box.appendChild(h('div', { class: 'empty-s', text: 'ยังไม่มีลิงก์ผู้ชม' }));
+    list.forEach(function (s) {
+      var expired = s.expires && s.expires < new Date().toISOString().substring(0, 10);
+      var urlInp = h('input', { type: 'text', readonly: true, value: s.url, onfocus: function (e) { e.target.select(); } });
+      box.appendChild(h('div', { class: 'sharecard' + (s.active && !expired ? '' : ' off') },
+        h('div', { class: 'row' }, h('b', { class: 'grow', text: s.name }),
+          expired ? h('span', { class: 'chip warn' }, 'หมดอายุ') : (s.active ? h('span', { class: 'chip ok' }, 'ใช้งานอยู่') : h('span', { class: 'chip' }, 'ปิดอยู่')),
+          h('label', { class: 'row small', title: 'เปิด/ปิดลิงก์' }, h('input', { type: 'checkbox', checked: !!s.active, onchange: function (e) { api('api_saveShare', Object.assign({}, s, { active: e.target.checked })).then(function (l) { list = l; draw(); }).catch(function (er) { toast(er.message, 'err'); }); } }), 'เปิด')),
+        h('div', { class: 'small muted', text: scopeText(s) }),
+        h('div', { class: 'row wrap small', style: { margin: '6px 0' } },
+          s.details ? h('span', { class: 'chip' }, 'ดูรายละเอียดอุปกรณ์') : null, s.notes ? h('span', { class: 'chip' }, 'เห็นสถานะ/เลขที่/หมายเหตุ') : null, s.summary ? h('span', { class: 'chip' }, 'ดูสรุปจำนวน') : null, s.exportImg ? h('span', { class: 'chip' }, 'บันทึกภาพ PNG ได้') : null,
+          h('span', { class: 'muted', text: (s.expires ? 'หมดอายุ ' + s.expires : 'ไม่หมดอายุ') + ' • เปิดดู ' + s.views + ' ครั้ง' + (s.lastViewed ? ' • ล่าสุด ' + String(s.lastViewed).replace('T', ' ').substring(0, 16) : '') })),
+        h('div', { class: 'row' }, urlInp, h('button', { class: 'btn sm', onclick: function () { copyText(s.url).then(function (ok) { toast(ok ? 'คัดลอกลิงก์แล้ว' : 'คัดลอกไม่สำเร็จ – เลือกข้อความในช่องแล้วกด Ctrl+C', ok ? 'ok' : 'err'); }); } }, ico('copy'), 'คัดลอก')),
+        h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+          h('button', { class: 'btn sm', onclick: function () { shareEditor(s, load); } }, ico('edit'), 'แก้ไขขอบเขต'),
+          h('button', { class: 'btn sm', onclick: function () { FP.confirmDialog('สร้างลิงก์ใหม่ให้ "' + s.name + '" ?', { note: 'ลิงก์เดิมจะใช้ไม่ได้ทันที ต้องส่งลิงก์ใหม่ให้ผู้ชมอีกครั้ง', okLabel: 'สร้างลิงก์ใหม่' }).then(function (ok) { if (ok) api('api_saveShare', Object.assign({}, s, { regenerate: true })).then(function (l) { list = l; draw(); toast('สร้างลิงก์ใหม่แล้ว', 'ok'); }).catch(function (er) { toast(er.message, 'err'); }); }); } }, ico('refresh'), 'สร้างลิงก์ใหม่'),
+          h('div', { class: 'spacer' }),
+          h('button', { class: 'btn sm danger', onclick: function () { FP.confirmDialog('ลบลิงก์ "' + s.name + '" ?', { okLabel: 'ลบ', danger: true }).then(function (ok) { if (ok) api('api_deleteShare', s.id).then(function (l) { list = l; draw(); }).catch(function (er) { toast(er.message, 'err'); }); }); } }, ico('trash'), 'ลบ'))));
+    });
+  }
+  load();
+}
+
+function shareEditor(s, done) {
+  s = s || { name: '', floors: [], cats: [], types: [], details: true, summary: true, notes: false, exportImg: false, expires: '', note: '' };
+  var name = h('input', { type: 'text', value: s.name, placeholder: 'เช่น ผู้รับเหมาไฟฟ้า – อาคาร A' });
+  var fl = checkList(floorItems(), s.floors);
+  var ct = checkList(S.cats.map(function (c) { return { id: c.id, label: c.name, color: c.color }; }), s.cats);
+  var ty = checkList(S.types.map(function (t) { return { id: t.id, label: t.name }; }), s.types);
+  var cb = function (v) { return h('input', { type: 'checkbox', checked: !!v }); };
+  var cDet = cb(s.details), cSum = cb(s.summary), cNotes = cb(s.notes), cExp = cb(s.exportImg);
+  var exp = h('input', { type: 'date', value: s.expires || '' }), note = h('input', { type: 'text', value: s.note || '', placeholder: 'บันทึกช่วยจำ (ผู้ชมไม่เห็น)' });
+  var presets = h('div', { class: 'chips' }, [['1 สัปดาห์', 7], ['1 เดือน', 30], ['3 เดือน', 90], ['ไม่หมดอายุ', 0]].map(function (p) { return h('button', { class: 'btn sm', type: 'button', onclick: function () { if (!p[1]) exp.value = ''; else { var d = new Date(Date.now() + p[1] * 86400000); exp.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); } } }, p[0]); }));
+  var adv = h('details', null, h('summary', { text: 'ขั้นสูง: จำกัดเฉพาะบางชนิดอุปกรณ์ (เช่น ให้เห็นแค่ตู้ Fire Hose บางแบบ)' }), ty.el);
+  if (s.types && s.types.length) adv.open = true;
+  var err = h('div', { class: 'err', hidden: true });
+  var body = h('div', null,
+    h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ชื่อลิงก์' }), name), h('div', null, h('label', { class: 'f', text: 'วันหมดอายุ' }), exp, presets)),
+    h('div', { class: 'grid2', style: { marginTop: '10px' } },
+      h('div', null, h('label', { class: 'f', text: 'ชั้นที่ให้เห็น (ไม่ติ๊ก = ทุกชั้น)' }), fl.el, h('div', { class: 'row small', style: { marginTop: '4px' } }, h('button', { class: 'btn sm', type: 'button', onclick: function () { fl.all(true); } }, 'เลือกทั้งหมด'), h('button', { class: 'btn sm', type: 'button', onclick: function () { fl.all(false); } }, 'ล้าง'))),
+      h('div', null, h('label', { class: 'f', text: 'หมวดอุปกรณ์ที่ให้เห็น (ไม่ติ๊ก = ทุกหมวด)' }), ct.el, adv)),
+    h('label', { class: 'f', style: { marginTop: '12px' }, text: 'สิ่งที่ผู้ชมทำได้' }),
+    h('div', { class: 'col-gap' },
+      h('label', { class: 'row small' }, cDet, 'กดที่ไอคอนเพื่อดูรายละเอียดอุปกรณ์ (ข้อมูลประจำชนิด + อุปกรณ์ภายใน เช่น ถังดับเพลิง/ขวาน/หัวฉีด)'),
+      h('label', { class: 'row small' }, cNotes, 'เห็นสถานะ / เลขที่ Serial / วันหมดอายุ / หมายเหตุ'),
+      h('label', { class: 'row small' }, cSum, 'ดูสรุปสัญลักษณ์และจำนวน'),
+      h('label', { class: 'row small' }, cExp, 'บันทึกภาพแปลนชั้นที่เห็นเป็น PNG ได้')),
+    h('div', { style: { marginTop: '10px' } }, h('label', { class: 'f', text: 'บันทึกช่วยจำ' }), note), err);
+  var mm = FP.modal({ title: s.id ? 'แก้ไขลิงก์ผู้ชม' : 'สร้างลิงก์ผู้ชม', width: 760, body: body, actions: [{ label: 'ยกเลิก' }, { label: s.id ? 'บันทึก' : 'สร้างลิงก์', kind: 'pri', onClick: function (b) {
+    err.hidden = true;
+    if (!name.value.trim()) { err.textContent = 'ตั้งชื่อลิงก์'; err.hidden = false; return false; }
+    b.disabled = true;
+    api('api_saveShare', { id: s.id, name: name.value.trim(), floors: fl.get(), cats: ct.get(), types: ty.get(), details: cDet.checked, summary: cSum.checked, notes: cNotes.checked, exportImg: cExp.checked, expires: exp.value, note: note.value, active: s.id ? s.active : true })
+      .then(function () { toast(s.id ? 'บันทึกแล้ว' : 'สร้างลิงก์แล้ว – กด "คัดลอก" เพื่อส่งให้ผู้ชม', 'ok'); done(); mm.close(); })
+      .catch(function (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; });
+    return false;
+  } }] });
+}
+
+})();
+</script>

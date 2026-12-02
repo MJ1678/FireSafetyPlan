@@ -1,0 +1,233 @@
+<script>
+/* =====================================================================
+ *  ClientExtra – รายละเอียดอุปกรณ์ (กดที่ Icon) · ตัวแก้ไขรายการอุปกรณ์ภายใน ·
+ *  ตั้งค่ากริด · ตัวเลือกสีกรอบ
+ * ===================================================================*/
+(function () {
+'use strict';
+var FP = window.FP;
+var S = FP.S, $ = FP.$, $$ = FP.$$, h = FP.h, ico = FP.ico, toast = FP.toast, STATUS = FP.STATUS, clamp = FP.clamp;
+
+/* ไอคอนเพิ่มเติม */
+Object.assign(FP.ICON_PATHS, {
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M22 20a7 7 0 0 0-4.5-6.5"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.1 0l-3 3A5 5 0 0 0 11 21.1l1.7-1.7"/>',
+  box: '<path d="m21 8-9-5-9 5v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  grid: '<path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.9 1.5-1.9-.4-1.2.4-2.1 1.5-2.1H17a4 4 0 0 0 4-4c0-5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+  frame: '<rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/>'
+});
+
+/* ---------------------------------------------------------------- โลโก้ */
+/** <span> ที่มีโลโก้ 2 เวอร์ชัน (CSS เลือกตามธีม: มืด=ขาว, สว่าง=ดำ) สูง h px */
+FP.logoImg = function (h_, cls) {
+  var L = window.APP_LOGO; if (!L) return null;
+  return h('span', { class: 'brandlogo ' + (cls || ''), style: { height: h_ + 'px', width: Math.round(h_ * L.ratio) + 'px' } },
+    h('img', { class: 'lg-dk', src: L.white, alt: 'CENTRAL HATYAI', draggable: 'false' }), h('img', { class: 'lg-lt', src: L.black, alt: '', draggable: 'false' }));
+};
+/** ภาพโลโก้สีดำสำหรับวาดลง canvas ที่ส่งออก (พื้นขาว) */
+FP.LOGO_IMG = null;
+FP.logoReady = new Promise(function (res) {
+  var L = window.APP_LOGO; if (!L) return res(null);
+  var im = new Image(); im.onload = function () { FP.LOGO_IMG = im; res(im); }; im.onerror = function () { res(null); }; im.src = L.black;
+});
+(function mountBrand() {
+  var host = document.querySelector('.brand .logo'), el = FP.logoImg(44, 'tb');
+  if (host && el) { host.replaceWith(el); }
+})();
+
+function daysUntil(s) { if (!s) return null; var d = new Date(s + 'T00:00:00'); if (isNaN(d)) return null; var n = new Date(); n.setHours(0, 0, 0, 0); return Math.round((d - n) / 86400000); }
+
+/* --------------------------------------------------- contents (อุปกรณ์ภายใน) */
+/** รายการที่ใช้กับ marker: ถ้า marker กำหนดเอง (array) ใช้ของ marker, ไม่งั้นใช้ของชนิด */
+FP.effectiveContents = function (m) {
+  var t = FP.typeById(m.typeId);
+  if (Array.isArray(m.contents)) return { list: m.contents, custom: true };
+  return { list: (t && t.contents) || [], custom: false };
+};
+
+var SUGGEST = ['ถังดับเพลิง', 'ขวานดับเพลิง', 'หัวฉีดน้ำดับเพลิง (Nozzle)', 'สายฉีดน้ำดับเพลิง', 'วาล์วน้ำ / Angle valve', 'ข้อต่อสายส่งน้ำ', 'กุญแจตู้', 'ค้อนทุบกระจก', 'ป้ายชี้ตำแหน่ง', 'สายยางเก็บ (Reel)'];
+
+/**
+ * ตัวแก้ไขรายการอุปกรณ์ภายใน
+ * list: [{name, qty, typeId, note}]  · onChange(newList) เรียกทุกครั้งที่แก้ (ส่งสำเนาใหม่)
+ */
+FP.contentsEditor = function (list, onChange) {
+  var rows = (list || []).map(function (c) { return { name: c.name || '', qty: c.qty == null ? 1 : c.qty, typeId: c.typeId || '', note: c.note || '' }; });
+  var root = h('div', { class: 'cted' });
+  var dl = h('datalist', { id: 'ctSuggest' }, SUGGEST.map(function (x) { return h('option', { value: x }); }));
+  function emit() { onChange(rows.filter(function (r) { return r.name.trim(); }).map(function (r) { return { name: r.name.trim(), qty: +r.qty || 0, typeId: r.typeId, note: r.note.trim() }; })); }
+  function render() {
+    root.innerHTML = ''; root.appendChild(dl);
+    if (!rows.length) root.appendChild(h('div', { class: 'muted small', style: { padding: '4px 2px' }, text: 'ยังไม่มีรายการ – กด "+ เพิ่มรายการ"' }));
+    rows.forEach(function (r, i) {
+      var tsel = h('select', { title: 'เชื่อมกับชนิดอุปกรณ์ (แสดงไอคอนในการ์ดรายละเอียด)', onchange: function (e) { r.typeId = e.target.value; emit(); } }, [h('option', { value: '', text: '— ไม่มีไอคอน —' })].concat(S.types.map(function (t) { return h('option', { value: t.id, text: t.name }); })));
+      tsel.value = r.typeId;
+      root.appendChild(h('div', { class: 'ct-row' },
+        h('input', { type: 'text', class: 'ct-name', list: 'ctSuggest', placeholder: 'ชื่ออุปกรณ์ เช่น ขวานดับเพลิง', value: r.name, oninput: function (e) { r.name = e.target.value; emit(); } }),
+        h('input', { type: 'number', class: 'ct-qty', min: 0, step: 1, value: r.qty, title: 'จำนวน', oninput: function (e) { r.qty = e.target.value; emit(); } }),
+        h('button', { class: 'btn sm icon', type: 'button', title: 'ลบรายการ', onclick: function () { rows.splice(i, 1); emit(); render(); } }, ico('x')),
+        tsel,
+        h('input', { type: 'text', class: 'ct-note', placeholder: 'หมายเหตุ (ไม่บังคับ)', value: r.note, oninput: function (e) { r.note = e.target.value; emit(); } })));
+    });
+    root.appendChild(h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+      h('button', { class: 'btn sm', type: 'button', onclick: function () { rows.push({ name: '', qty: 1, typeId: '', note: '' }); render(); var ins = root.querySelectorAll('.ct-name'); if (ins.length) ins[ins.length - 1].focus(); } }, ico('plus'), 'เพิ่มรายการ')));
+  }
+  render();
+  return root;
+};
+
+/* ----------------------------------------------------------- detail card */
+function kv(label, value, cls) { return h('div', { class: 'dc-kv' + (cls ? ' ' + cls : '') }, h('span', { class: 'k', text: label }), h('span', { class: 'v', text: value })); }
+
+/** การ์ดรายละเอียดอุปกรณ์ของ marker หนึ่งจุด (ใช้ในแผงขวาของผู้ชม และในหน้าต่างเมื่อดับเบิลคลิก) */
+FP.detailCard = function (m, o) {
+  o = o || {};
+  var t = FP.typeById(m.typeId), cat = t && FP.catById(t.category), fl = S.floors.find(function (f) { return f.id === m.floorId; });
+  var col = FP.frameColor(m, t);
+  var card = h('div', { class: 'dcard' });
+  var st = STATUS[m.status || 'installed'];
+  var showNotes = FP.perm('notes');
+  card.appendChild(h('div', { class: 'dc-hero', style: { '--c': col } },
+    h('div', { class: 'dc-ic' }, t ? FP.iconImg(t) : null),
+    h('div', { class: 'dc-t' },
+      h('div', { class: 'dc-code', text: m.code || '(ไม่มีรหัส)' }),
+      h('div', { class: 'dc-type', text: t ? t.name : m.typeId }),
+      h('div', { class: 'dc-badges' },
+        cat ? h('span', { class: 'chip', style: { '--c': cat.color } }, h('i'), cat.name) : null,
+        showNotes && st ? h('span', { class: 'chip', style: { '--c': st.color } }, h('i'), st.label) : null))));
+  var meta = h('div', { class: 'dc-meta' });
+  if (fl) meta.appendChild(kv('ชั้น / แปลน', fl.name + (fl.group ? '  ·  ' + fl.group : '')));
+  if (m.label) meta.appendChild(kv('ตำแหน่ง', m.label));
+  if (showNotes) {
+    if (m.serial) meta.appendChild(kv('เลขที่ / Serial', m.serial));
+    if (m.expire) {
+      var dd = daysUntil(m.expire);
+      meta.appendChild(kv('หมดอายุ / ครบตรวจ', m.expire + (dd === null ? '' : dd < 0 ? '  (เกินกำหนด ' + (-dd) + ' วัน)' : dd <= 60 ? '  (อีก ' + dd + ' วัน)' : ''), dd !== null && dd < 0 ? 'bad' : dd !== null && dd <= 60 ? 'warn' : ''));
+    }
+    if (m.note) meta.appendChild(kv('หมายเหตุ', m.note));
+  }
+  if (meta.children.length) card.appendChild(meta);
+  if (t && t.desc) card.appendChild(h('p', { class: 'dc-desc', text: t.desc }));
+  if (t && t.attrs && Object.keys(t.attrs).some(function (k) { return t.attrs[k]; })) {
+    card.appendChild(h('h5', { text: 'ข้อมูลประจำชนิด' }));
+    var tb = h('table', { class: 't' });
+    Object.keys(t.attrs).forEach(function (k) { if (t.attrs[k]) tb.appendChild(h('tr', null, h('td', { class: 'muted', text: k }), h('td', { text: t.attrs[k] }))); });
+    card.appendChild(tb);
+  }
+  var ec = FP.effectiveContents(m);
+  if (ec.list.length) {
+    card.appendChild(h('h5', null, 'อุปกรณ์ภายใน', h('span', { class: 'muted', text: '  ' + ec.list.length + ' รายการ' + (ec.custom ? ' · กำหนดเฉพาะจุดนี้' : '') })));
+    var grid = h('div', { class: 'dc-contents' });
+    ec.list.forEach(function (c) {
+      var ct = c.typeId ? FP.typeById(c.typeId) : null, cc = ct && FP.catById(ct.category);
+      var attrs = ct && ct.attrs ? Object.keys(ct.attrs).filter(function (k) { return ct.attrs[k]; }) : [];
+      // อุปกรณ์ที่ผูกกับชนิดในระบบ → แสดงชื่อชนิดเต็ม + หมวด + คำอธิบาย + ข้อมูลประจำชนิด (เช่น ผงเคมี/CO2/โฟม, ขนาด)
+      grid.appendChild(h('div', { class: 'dc-ct' + (ct ? ' linked' : '') },
+        h('div', { class: 'im' }, ct ? FP.iconImg(ct) : ico('box')),
+        h('div', { class: 'tx' },
+          h('b', { text: ct ? ct.name : c.name }),
+          ct && c.name && c.name !== ct.name && !(cc && c.name === cc.name) ? h('span', { class: 'muted small', text: c.name }) : null,
+          cc ? h('span', { class: 'dc-cat', style: { '--c': cc.color } }, h('i'), cc.name) : null,
+          ct && ct.desc ? h('span', { class: 'dc-cdesc', text: ct.desc }) : null,
+          attrs.length ? h('div', { class: 'dc-attrs' }, attrs.map(function (k) { return h('span', null, h('em', { text: k }), ' ' + ct.attrs[k]); })) : null,
+          c.note ? h('span', { class: 'muted small', text: 'หมายเหตุ: ' + c.note }) : null),
+        h('span', { class: 'qty', text: '×' + c.qty })));
+    });
+    card.appendChild(grid);
+  } else if (!o.quiet) {
+    card.appendChild(h('p', { class: 'muted small', style: { marginTop: '10px' }, text: 'ไม่มีรายการอุปกรณ์ภายใน' }));
+  }
+  return card;
+};
+
+FP.openDetail = function (id) {
+  var m = S.byId.get(id); if (!m) return;
+  if (FP.perm && !FP.perm('details') && FP.isShare()) return;
+  var body = h('div'); body.appendChild(FP.detailCard(m));
+  FP.modal({ title: 'รายละเอียดอุปกรณ์', width: 520, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
+};
+
+/* ------------------------------------------------------------- grid popover */
+var gridPop = null;
+function closeGridPop() { if (gridPop) { gridPop.remove(); gridPop = null; document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey, true); } }
+function onDocDown(e) { if (gridPop && !gridPop.contains(e.target) && !e.target.closest('#optGridCfg')) closeGridPop(); }
+function onDocKey(e) { if (e.key === 'Escape') closeGridPop(); }
+function saveGrid() { try { var o = {}; ['gridStep', 'gridSnap', 'gridLines', 'gridMajor', 'gridColor', 'gridAlpha'].forEach(function (k) { o[k] = S.opts[k]; }); localStorage.setItem('fp_grid', JSON.stringify(o)); localStorage.setItem('fp_gridon', S.opts.grid ? '1' : '0'); } catch (e) { } }
+
+FP.openGridPopover = function (anchor) {
+  if (gridPop) { closeGridPop(); return; }
+  var F = FP.curFloor(), g = FP.getG && FP.getG();
+  var unitM = (F && g && F.mPerUnit > 0) ? g.unit * F.mPerUnit : 0;      // เมตรต่อ 1 หน่วยกริด
+  var pop = h('div', { class: 'pop gridpop', role: 'dialog', 'aria-label': 'ตั้งค่ากริด' });
+  var info = h('div', { class: 'small muted' });
+  var rng = h('input', { type: 'range', min: 5, max: 300, step: 1, value: S.opts.gridStep });
+  var num = h('input', { type: 'number', min: 2, max: 1000, step: 1, value: S.opts.gridStep, style: { width: '74px' } });
+  function fmtM(v) { return v >= 1 ? v.toFixed(v % 1 ? 2 : 0) + ' ม.' : (v * 100).toFixed(0) + ' ซม.'; }
+  function refresh() {
+    rng.value = Math.min(300, S.opts.gridStep); num.value = S.opts.gridStep;
+    info.textContent = unitM ? 'ช่องละ ≈ ' + fmtM(S.opts.gridStep * unitM) + ' (ตามสเกลที่ตั้งไว้)' : 'ยังไม่ได้ตั้งสเกลของชั้นนี้ – แสดงเป็นหน่วย (ด้านยาวของแปลน = 2,000 หน่วย)';
+    $$('.chips button', pop).forEach(function (b) { b.classList.toggle('on', +b.dataset.step === S.opts.gridStep); });
+  }
+  function setStep(v) { S.opts.gridStep = clamp(Math.round(+v || 50), 2, 1000); if (!S.opts.grid) { S.opts.grid = true; $('#optGrid').classList.add('on'); } saveGrid(); refresh(); FP.paint(); }
+  rng.oninput = function () { setStep(rng.value); };
+  num.onchange = function () { setStep(num.value); };
+  var presets = [['ละเอียดมาก', 10], ['ละเอียด', 25], ['กลาง', 50], ['หยาบ', 100], ['หยาบมาก', 200]];
+  var chips = h('div', { class: 'chips' }, presets.map(function (p) { return h('button', { class: 'btn sm', type: 'button', dataset: { step: p[1] }, title: p[1] + ' หน่วย', onclick: function () { setStep(p[1]); } }, p[0]); }));
+  var mchips = unitM ? h('div', { class: 'chips' }, [0.25, 0.5, 1, 2, 5, 10].map(function (mm) { return h('button', { class: 'btn sm', type: 'button', onclick: function () { setStep(mm / unitM); } }, fmtM(mm)); })) : null;
+
+  function sw(label, key, after) {
+    var cb = h('input', { type: 'checkbox', checked: !!S.opts[key], onchange: function () { S.opts[key] = cb.checked; if (after) after(); saveGrid(); FP.paint(); } });
+    return h('label', { class: 'row small' }, cb, label);
+  }
+  var major = h('select', { onchange: function (e) { S.opts.gridMajor = +e.target.value; saveGrid(); FP.paint(); } }, [[0, 'ไม่มี'], [2, 'ทุก 2 ช่อง'], [4, 'ทุก 4 ช่อง'], [5, 'ทุก 5 ช่อง'], [10, 'ทุก 10 ช่อง']].map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+  major.value = String(S.opts.gridMajor);
+  var col = h('input', { type: 'color', value: S.opts.gridColor, oninput: function () { S.opts.gridColor = col.value; saveGrid(); FP.paint(); } });
+  var alpha = h('input', { type: 'range', min: 5, max: 70, step: 1, value: Math.round(S.opts.gridAlpha * 100), oninput: function () { S.opts.gridAlpha = alpha.value / 100; saveGrid(); FP.paint(); } });
+  var onCb = h('input', { type: 'checkbox', checked: !!S.opts.grid, onchange: function () { S.opts.grid = onCb.checked; $('#optGrid').classList.toggle('on', S.opts.grid); saveGrid(); FP.paint(); } });
+
+  pop.appendChild(h('div', { class: 'pop-h' }, ico('grid'), h('b', { text: 'กริดและการดึงตำแหน่ง (Snap)' }), h('button', { class: 'btn sm icon', 'aria-label': 'ปิด', onclick: closeGridPop }, ico('x'))));
+  pop.appendChild(h('label', { class: 'row', style: { marginBottom: '8px' } }, onCb, h('b', { text: 'เปิดใช้กริด' })));
+  pop.appendChild(h('label', { class: 'f', text: 'ความละเอียดกริด (ระยะห่างต่อช่อง)' }));
+  pop.appendChild(h('div', { class: 'row' }, rng, num, h('span', { class: 'muted small', text: 'หน่วย' })));
+  pop.appendChild(chips);
+  if (mchips) { pop.appendChild(h('label', { class: 'f', text: 'หรือกำหนดเป็นระยะจริง' })); pop.appendChild(mchips); }
+  pop.appendChild(info);
+  pop.appendChild(h('hr', { class: 's' }));
+  pop.appendChild(h('div', { class: 'col-gap' }, sw('แสดงเส้นกริด', 'gridLines'), sw('ดึงไอคอนเข้าจุดตัดกริดเมื่อวาง/ลาก (Snap)', 'gridSnap')));
+  pop.appendChild(h('div', { class: 'grid2', style: { marginTop: '8px' } },
+    h('div', null, h('label', { class: 'f', text: 'เส้นหลัก' }), major),
+    h('div', null, h('label', { class: 'f', text: 'สีเส้น' }), col)));
+  pop.appendChild(h('label', { class: 'f', text: 'ความเข้มเส้น' })); pop.appendChild(alpha);
+  pop.appendChild(h('div', { class: 'row', style: { marginTop: '10px' } }, h('div', { class: 'spacer' }), h('button', { class: 'btn sm', type: 'button', onclick: function () {
+    S.opts.gridStep = 50; S.opts.gridSnap = true; S.opts.gridLines = true; S.opts.gridMajor = 5; S.opts.gridColor = '#2563eb'; S.opts.gridAlpha = 0.18; saveGrid(); closeGridPop(); FP.paint(); FP.openGridPopover(anchor);
+  } }, 'คืนค่าเริ่มต้น')));
+  document.body.appendChild(pop);
+  var r = anchor.getBoundingClientRect(), pw = 320;
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left)) + 'px'; pop.style.top = (r.bottom + 8) + 'px';
+  gridPop = pop; refresh();
+  setTimeout(function () { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onDocKey, true); }, 0);
+};
+
+/* ----------------------------------------------------------- colour control */
+/** ช่องเลือกสี + ปุ่มล้างค่า (ว่าง = ตามค่าเริ่มต้น)  onChange('' | '#rrggbb') */
+FP.colorField = function (value, fallback, onChange, o) {
+  o = o || {};
+  var input = h('input', { type: 'color', value: value || fallback || '#2563eb', disabled: !!o.disabled, title: 'เลือกสี' });
+  var tag = h('span', { class: 'muted small', text: value ? value : 'ตามค่าเริ่มต้น' });
+  input.oninput = function () { tag.textContent = input.value; };
+  input.onchange = function () { onChange(input.value); };
+  var reset = h('button', { class: 'btn sm', type: 'button', disabled: !!o.disabled, title: 'ใช้สีตามค่าเริ่มต้น', onclick: function () { input.value = fallback || '#2563eb'; tag.textContent = 'ตามค่าเริ่มต้น'; onChange(''); } }, 'ล้าง');
+  var sw = o.palette || ['#dc2626', '#ea580c', '#f59e0b', '#16a34a', '#0d9488', '#2563eb', '#7c3aed', '#db2777', '#475569'];
+  var chips = h('div', { class: 'swatches' }, sw.map(function (c) { return h('button', { type: 'button', class: 'sw', style: { background: c }, title: c, disabled: !!o.disabled, onclick: function () { input.value = c; tag.textContent = c; onChange(c); } }); }));
+  return h('div', { class: 'colorfield' }, h('div', { class: 'row' }, input, tag, h('div', { class: 'spacer' }), reset), chips);
+};
+})();
+</script>

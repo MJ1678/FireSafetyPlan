@@ -1,0 +1,1350 @@
+<script>
+/* =====================================================================
+ *  Fire Safety Plan Manager – ClientCore
+ *  state · api · geometry · canvas renderer · interaction · undo · autosave
+ * ===================================================================*/
+(function () {
+'use strict';
+var FP = window.FP = window.FP || {};
+
+/* ---------------------------------------------------------------- utils */
+var $ = function (s, el) { return (el || document).querySelector(s); };
+var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+function uid() { return 'm_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4); }
+function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+function debounce(fn, ms) { var t; return function () { var a = arguments, c = this; clearTimeout(t); t = setTimeout(function () { fn.apply(c, a); }, ms); }; }
+function nextFrame(fn) { return new Promise(function (res, rej) { requestAnimationFrame(function () { setTimeout(function () { try { res(typeof fn === 'function' ? fn() : undefined); } catch (e) { rej(e); } }, 0); }); }); }
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+/** สร้าง DOM: h('div',{class:'x',onclick:fn,style:{..},html:'..'}, child, ...) */
+function h(tag, props) {
+  var el = document.createElement(tag);
+  props = props || {};
+  Object.keys(props).forEach(function (k) {
+    var v = props[k];
+    if (v == null || v === false) return;
+    if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.keys(v).forEach(function (sk) { if (sk.indexOf('--') === 0) el.style.setProperty(sk, v[sk]); else el.style[sk] = v[sk]; });
+    else if (k === 'html') el.innerHTML = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.slice(0, 2) === 'on' && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = !!v;
+    else if (k === 'disabled') el.disabled = !!v;
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  });
+  for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+  return el;
+}
+function add(el, c) {
+  if (c == null || c === false) return;
+  if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+  el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+}
+
+var ICON_PATHS = {
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  zin: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>',
+  zout: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6"/>',
+  fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  rotcw: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  rotccw: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
+  download: '<path d="M12 4v12m-5-5 5 5 5-5M4 20h16"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M17.9 17.9A10.9 10.9 0 0 1 12 19c-6.4 0-10-7-10-7a18 18 0 0 1 5.1-5.9M9.9 4.2A9.7 9.7 0 0 1 12 4c6.4 0 10 8 10 8a18 18 0 0 1-2.2 3.2M1 1l22 22"/>',
+  up: '<path d="m18 15-6-6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  ruler: '<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2m1-5 2 2m1-5 2 2"/>',
+  hand: '<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.4L3.4 16a2 2 0 0 1 3.2-2.4L8 15"/>',
+  pointer: '<path d="m4 4 7 17 2.5-7.5L21 11z"/>',
+  refresh: '<path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
+  chart: '<path d="M4 20V10m6 10V4m6 16v-7m4 7H2"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>', check: '<path d="m5 12 5 5L20 7"/>',
+  edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  level: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
+  sheet: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>'
+};
+function ico(name, cls) {
+  var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ico' + (cls ? ' ' + cls : ''));
+  s.innerHTML = ICON_PATHS[name] || '';
+  return s;
+}
+
+/* mini event bus */
+var BUS = {};
+function on(evt, fn) { (BUS[evt] = BUS[evt] || []).push(fn); }
+function emit(evt, a) { (BUS[evt] || []).slice().forEach(function (f) { try { f(a); } catch (e) { console.error(evt, e); } }); }
+
+function toast(msg, kind, ms) {
+  var box = $('#toasts');
+  var t = h('div', { class: 'toast ' + (kind || ''), text: msg });
+  box.appendChild(t);
+  setTimeout(function () { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(function () { t.remove(); }, 320); }, ms || (kind === 'err' ? 6000 : 2600));
+}
+
+/* ---------------------------------------------------------------- state */
+var STATUS = {
+  planned: { label: 'วางแผน', color: '#3b82f6' },
+  installed: { label: 'ติดตั้งแล้ว', color: '#16a34a' },
+  inspect: { label: 'ต้องตรวจสอบ', color: '#f59e0b' },
+  broken: { label: 'ชำรุด', color: '#ef4444' },
+  removed: { label: 'ถอดออก', color: '#6b7280' }
+};
+
+var S = {
+  user: { role: 'viewer', email: '', share: false, perms: null }, cfg: {}, floors: [], cats: [], types: [], markers: [],
+  byId: new Map(), cur: null, img: null, tool: 'select', placeType: null, sel: new Set(),
+  view: { tx: 0, ty: 0, k: 1 }, views: {},
+  opts: { labelMode: 'code', plate: true, coverage: false, grid: false, gridStep: 50, gridSnap: true, gridLines: true, gridMajor: 5, gridColor: '#2563eb', gridAlpha: 0.18 },
+  focusType: '', viewAs: (window.FPStore && window.FPStore.get('fp_viewas') === 'view') ? 'view' : 'edit',
+  undo: [], redo: [], clip: [], dirty: { ups: new Set(), dels: new Set() }, saving: false,
+  saveState: 'ok', lastEdit: 0, hover: null, pts: [], webAppUrl: ''
+};
+FP.S = S; FP.STATUS = STATUS;
+
+/* admin สลับ "โหมดผู้เข้าชม" ได้ (ดูแบบเดียวกับผู้ชม ไม่มีเครื่องมือแก้ไข/ตั้งค่า) – ฝั่งเซิร์ฟเวอร์ยังเป็น admin เหมือนเดิม */
+function isRealAdmin() { return !S.user.share && S.user.role === 'admin'; }
+function isViewing() { return isRealAdmin() && S.viewAs === 'view'; }
+function canEdit() { return !S.user.share && (S.user.role === 'editor' || S.user.role === 'admin') && !isViewing(); }
+function isShare() { return !!S.user.share; }
+function perm(k) { return !S.user.share || !!(S.user.perms && S.user.perms[k]); }
+function isAdmin() { return S.user.role === 'admin' && !isViewing(); }
+
+/* ------------------------------------------------------------------ api */
+/* ------------------------------------------------------- auth + api layer
+ * ทุกคำสั่งไปที่เซิร์ฟเวอร์ผ่าน api_call(token, ชื่อคำสั่ง, [อาร์กิวเมนต์]) – เซิร์ฟเวอร์ตรวจโทเค็นและสิทธิ์ทุกครั้ง
+ * token = โทเค็นล็อกอิน หรือโทเค็นลิงก์ผู้ชม (sh.…)  */
+var AUTH = { token: '', share: false, remember: false };
+function storageGet(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function loadStoredToken() {
+  try {
+    var o = JSON.parse(storageGet('fp_auth') || 'null');
+    if (!o || !o.token) return '';
+    if (o.exp && o.exp * 1000 < Date.now()) { clearStoredToken(); return ''; }
+    AUTH.remember = !!o.remember;
+    return o.token;
+  } catch (e) { return ''; }
+}
+function saveToken(token, exp, remember) {
+  AUTH.token = token; AUTH.remember = !!remember;
+  var v = JSON.stringify({ token: token, exp: exp || 0, remember: !!remember });
+  clearStoredToken();
+  try { (remember ? localStorage : sessionStorage).setItem('fp_auth', v); } catch (e) { }
+}
+function clearStoredToken() { try { sessionStorage.removeItem('fp_auth'); localStorage.removeItem('fp_auth'); } catch (e) { } }
+
+function apiError(e, silent) {
+  var msg = String((e && e.message) || e || '').replace(/^Error:\s*/, '');
+  var err = new Error(msg);
+  if (/AUTH_REQUIRED/.test(msg)) {
+    err.code = 'AUTH'; err.message = 'หมดเวลาการเข้าสู่ระบบ – กรุณาเข้าสู่ระบบใหม่';
+    if (!silent && FP.onAuthLost) FP.onAuthLost();
+  } else if (/SHARE_(INVALID|EXPIRED)/.test(msg)) {
+    err.code = /EXPIRED/.test(msg) ? 'SHARE_EXPIRED' : 'SHARE_INVALID';
+    err.message = err.code === 'SHARE_EXPIRED' ? 'ลิงก์นี้หมดอายุแล้ว' : 'ลิงก์ไม่ถูกต้องหรือถูกยกเลิกแล้ว';
+    if (FP.onShareError) FP.onShareError(err.code);
+  } else if (/MUST_CHANGE_PASSWORD/.test(msg)) {
+    err.code = 'MUSTCHANGE'; err.message = 'ต้องเปลี่ยนรหัสผ่านก่อนใช้งาน';
+    if (!silent && FP.forceChangePassword) FP.forceChangePassword();
+  }
+  return err;
+}
+/* ---- สถานะกำลังทำงาน: แถบความคืบหน้าด้านบน + วงกลมหมุนบนปุ่มที่เพิ่งกด */
+var pendingNet = 0, progTimer = null, clickBtn = null, lastBtn = null, lastBtnT = 0;
+document.addEventListener('click', function (e) {
+  var b = e.target && e.target.closest ? e.target.closest('button') : null;
+  if (!b) return;
+  clickBtn = b; lastBtn = b; lastBtnT = Date.now();
+  setTimeout(function () { if (clickBtn === b) clickBtn = null; }, 0);
+}, true);
+function btnBusy(b, on) {
+  if (!b) return;
+  b.__bz = Math.max(0, (b.__bz || 0) + (on ? 1 : -1));
+  b.classList.toggle('is-busy', b.__bz > 0);
+}
+function netStart(quiet, btn) {
+  if (!quiet) {
+    pendingNet++;
+    if (pendingNet === 1) { clearTimeout(progTimer); progTimer = setTimeout(function () { document.body.classList.add('net-busy'); }, 120); }
+  }
+  btnBusy(btn, true);
+  var done = false;
+  return function () {
+    if (done) return; done = true;
+    if (!quiet) { pendingNet = Math.max(0, pendingNet - 1); if (!pendingNet) { clearTimeout(progTimer); document.body.classList.remove('net-busy'); } }
+    btnBusy(btn, false);
+  };
+}
+// ปุ่มที่มีข้อความและถูกปิด (disabled) ทันทีหลังกด = กำลังทำงาน → แสดงวงกลมหมุน จนกว่าจะเปิดใช้ได้อีก/ถูกลบ
+try {
+  new MutationObserver(function (list) {
+    list.forEach(function (r) {
+      var b = r.target; if (!b || b.tagName !== 'BUTTON') return;
+      if (b.disabled) {
+        if (b === lastBtn && Date.now() - lastBtnT < 400 && !b.__dz && (b.textContent || '').trim()) { b.__dz = true; btnBusy(b, true); }
+      } else if (b.__dz) { b.__dz = false; btnBusy(b, false); }
+    });
+  }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
+} catch (e) { }
+var QUIET_API = { api_getMarkers: 1, api_saveMarkers: 1, api_setPref: 1 };
+
+function callApi(silent, fn, args) {
+  var end = netStart(!!QUIET_API[fn], QUIET_API[fn] ? null : clickBtn);
+  return new Promise(function (res, rej) {
+    try {
+      var run = google.script.run.withSuccessHandler(function (r) { end(); res(r); }).withFailureHandler(function (e) { end(); rej(apiError(e, silent)); });
+      run.api_call(AUTH.token, fn, args);
+    } catch (e) { end(); rej(e); }
+  });
+}
+function api(fn) { return callApi(false, fn, Array.prototype.slice.call(arguments, 1)); }
+/** เข้าสู่ระบบ (ไม่ต้องมีโทเค็น) */
+function apiLogin(username, password, remember) {
+  var end = netStart(false, clickBtn);
+  return new Promise(function (res, rej) {
+    try {
+      google.script.run.withSuccessHandler(function (r) { end(); res(r); }).withFailureHandler(function (e) { end(); rej(new Error(String((e && e.message) || e).replace(/^Error:\s*/, ''))); }).api_login(username, password, !!remember);
+    } catch (e) { end(); rej(e); }
+  });
+}
+
+/* ------------------------------------------------- IndexedDB image cache */
+var idb = {
+  db: null,
+  open: function () {
+    var self = this;
+    return new Promise(function (res) {
+      if (self.db) return res(self.db);
+      try {
+        var rq = indexedDB.open('fireplan-cache', 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore('img'); };
+        rq.onsuccess = function () { self.db = rq.result; res(self.db); };
+        rq.onerror = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+  },
+  clear: function () {
+    return this.open().then(function (db) {
+      if (!db) return;
+      return new Promise(function (res) { try { var tx = db.transaction('img', 'readwrite'); tx.objectStore('img').clear(); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); } });
+    });
+  },
+  get: function (k) {
+    return this.open().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (res) {
+        try { var r = db.transaction('img').objectStore('img').get(k); r.onsuccess = function () { res(r.result || null); }; r.onerror = function () { res(null); }; } catch (e) { res(null); }
+      });
+    });
+  },
+  set: function (k, v) {
+    return this.open().then(function (db) {
+      if (!db) return;
+      return new Promise(function (res) {
+        try { var tx = db.transaction('img', 'readwrite'); tx.objectStore('img').put(v, k); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); }
+      });
+    });
+  }
+};
+
+function loadImage(src) {
+  return new Promise(function (res, rej) {
+    var im = new Image();
+    im.onload = function () { res(im); };
+    im.onerror = function () { rej(new Error('โหลดรูปไม่สำเร็จ')); };
+    im.src = src;
+  });
+}
+
+var IMG_CACHE = new Map();
+function getPlanImage(floor) {
+  var key = floor.fileId;
+  if (IMG_CACHE.has(key)) return Promise.resolve(IMG_CACHE.get(key));
+  return idb.get(key).then(function (d) {
+    if (d) return d;
+    return api('api_getPlanImage', key).then(function (data) { idb.set(key, data); return data; });
+  }).then(loadImage).then(function (im) {
+    if (IMG_CACHE.size > 5) IMG_CACHE.delete(IMG_CACHE.keys().next().value);
+    IMG_CACHE.set(key, im);
+    return im;
+  });
+}
+
+/* ---------------------------------------------------------- icon registry */
+var ICONS = new Map();
+function registerIcon(ic, builtin) {
+  var prev = ICONS.get(ic.id);
+  var rec = { id: ic.id, name: ic.name, url: ic.url || ic.dataUrl || '', builtin: !!builtin, img: null };
+  // ไอคอนที่ฝังมากับแอปแต่ถูกเปลี่ยนภาพ: จำตัวเดิมไว้ให้ "คืนค่าเดิม" ได้
+  if (!builtin && prev) rec.orig = prev.builtin ? prev : (prev.orig || null);
+  // ระหว่างโหลดภาพใหม่ ให้ใช้ภาพเดิมไปก่อน (ไม่ให้ไอคอนบนแปลนกะพริบหาย)
+  if (prev && prev.img) { rec.img = prev.img; rec.w = prev.w; rec.h = prev.h; }
+  ICONS.set(rec.id, rec);
+  if (rec.url) {
+    var im = new Image();
+    im.onload = function () { rec.img = im; rec.w = im.naturalWidth || 100; rec.h = im.naturalHeight || 100; paintSoon(); emit('iconloaded', rec); };
+    im.src = rec.url;
+  }
+  return rec;
+}
+function iconOf(type) { return type ? ICONS.get(type.iconId) : null; }
+
+/* -------------------------------------------------------------- selectors */
+function curFloor() { return S.floors.find(function (f) { return f.id === S.cur; }) || null; }
+function typeById(id) { return S.types.find(function (t) { return t.id === id; }) || null; }
+function catById(id) { return S.cats.find(function (c) { return c.id === id; }) || null; }
+function markersOf(floorId) { return S.markers.filter(function (m) { return m.floorId === floorId; }); }
+/** รายการที่ต้อง "แสดง" บนแปลน: ปกติ = ทุกจุด · ผู้ชมเลือกแสดงเฉพาะชนิด (S.focusType) = ซ่อนชนิดอื่น
+ *  และตู้ที่มีชนิดนั้นอยู่ภายใน (เช่น ตู้ Fire Hose + ถังดับเพลิง) จะแสดงเป็นอุปกรณ์ชนิดนั้นแทนตัวตู้ (id/พิกัดเดิม) */
+function displayMarkers(floorId, focus) {   // focus: ไม่ส่ง = ใช้ตัวกรองบนหน้าจอ ; ส่งค่า (รวม '') = ใช้ค่านั้น (ใช้ตอนส่งออก)
+  var list = markersOf(floorId), ft = focus === undefined ? S.focusType : focus;
+  if (!ft) return list;
+  var out = [];
+  list.forEach(function (m) {
+    if (m.typeId === ft) { out.push(m); return; }
+    var q = 0;
+    (FP.innerItems ? FP.innerItems(m) : []).forEach(function (c) { if (c.typeId === ft) q += c.qty; });
+    if (q > 0) out.push(Object.assign({}, m, { typeId: ft, size: typeSize(m), angle: 0, color: '', labelColor: '', frame: '', hideLabel: '', contents: null, _virt: true, _qty: q, _from: m.typeId }));
+  });
+  return out;
+}
+FP.displayMarkers = displayMarkers;
+function typeSize(m) { var t = typeById(m.typeId); return (m.size > 0 ? m.size : (t ? t.size : S.cfg.defaultIconUnits || 36)); }
+function floorLabel(f) { return f ? f.name : ''; }
+
+function reindex() { S.byId = new Map(); S.markers.forEach(function (m) { S.byId.set(m.id, m); }); }
+
+/* --------------------------------------------------------------- geometry */
+function geom(F, img) {
+  var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  var th = ((F.rot || 0) + (F.fine || 0)) * Math.PI / 180;
+  return { W: W, H: H, th: th, cos: Math.cos(th), sin: Math.sin(th), unit: Math.max(W, H) / 2000 };
+}
+function toScreen(g, v, px, py) {
+  var dx = px - g.W / 2, dy = py - g.H / 2;
+  return { x: v.tx + v.k * (g.cos * dx - g.sin * dy), y: v.ty + v.k * (g.sin * dx + g.cos * dy) };
+}
+function toImage(g, v, sx, sy) {
+  var ux = (sx - v.tx) / v.k, uy = (sy - v.ty) / v.k;
+  return { x: g.cos * ux + g.sin * uy + g.W / 2, y: -g.sin * ux + g.cos * uy + g.H / 2 };
+}
+function bboxSize(g) { return { w: Math.abs(g.W * g.cos) + Math.abs(g.H * g.sin), h: Math.abs(g.W * g.sin) + Math.abs(g.H * g.cos) }; }
+FP.geom = geom; FP.toScreen = toScreen; FP.toImage = toImage; FP.bboxSize = bboxSize;
+
+function G() { return (S.img && curFloor()) ? geom(curFloor(), S.img) : null; }
+
+/** กล่องไอคอนของ marker บนหน้าจอ (ใช้ทั้งวาดและ hit-test) */
+function markerBox(m, g, v, F) {
+  var t = typeById(m.typeId), ic = iconOf(t);
+  var p = toScreen(g, v, m.x * g.W, m.y * g.H);
+  var sz = typeSize(m) * (F.iconScale || 1) * g.unit * v.k;
+  var iw = (ic && ic.w) || 100, ih = (ic && ic.h) || 100;
+  var w, hh;
+  if (iw >= ih) { w = sz; hh = sz * ih / iw; } else { hh = sz; w = sz * iw / ih; }
+  var pad = Math.max(2, sz * 0.09);
+  return { cx: p.x, cy: p.y, w: w, h: hh, s: sz, pad: pad, t: t, ic: ic };
+}
+
+/* ----------------------------------------------------------- scene render */
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+FP.roundRect = roundRect;
+
+var TH_FONT = "'Sarabun','Noto Sans Thai',Tahoma,sans-serif";
+FP.FONT = TH_FONT;
+
+function hexRgba(hex, a) {
+  var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  return m ? 'rgba(' + parseInt(m[1], 16) + ',' + parseInt(m[2], 16) + ',' + parseInt(m[3], 16) + ',' + a + ')' : 'rgba(37,99,235,' + a + ')';
+}
+/** กริดความละเอียดปรับได้: ระยะห่าง = gridStep หน่วย (ด้านยาวของแปลน = 2000 หน่วย), เส้นหลักทุก gridMajor ช่อง */
+function drawGrid(ctx, o, g, v) {
+  var unitStep = Math.max(2, o.gridStep || 50), step = unitStep * g.unit, major = Math.max(0, Math.round(o.gridMajor || 0));
+  var mult = 1;
+  while (Math.max(g.W, g.H) / (step * mult) > 500) mult++;       // กันเส้นถี่เกินจน render ช้า
+  step *= mult; major = major > 0 ? Math.max(1, Math.round(major / mult)) : 0;
+  var a = o.gridAlpha == null ? 0.18 : o.gridAlpha, col = o.gridColor || '#2563eb', lw = Math.max(1, 1 / v.k);
+  function pass(isMajor) {
+    ctx.beginPath(); var n = 0;
+    for (var x = step; x < g.W; x += step, n++) { if (!!(major && (n + 1) % major === 0) === isMajor) { ctx.moveTo(x, 0); ctx.lineTo(x, g.H); } }
+    n = 0;
+    for (var y = step; y < g.H; y += step, n++) { if (!!(major && (n + 1) % major === 0) === isMajor) { ctx.moveTo(0, y); ctx.lineTo(g.W, y); } }
+    ctx.stroke();
+  }
+  ctx.save();
+  ctx.strokeStyle = hexRgba(col, a); ctx.lineWidth = lw; pass(false);
+  if (major) { ctx.strokeStyle = hexRgba(col, Math.min(0.9, a * 2.2)); ctx.lineWidth = lw * 1.6; pass(true); }
+  ctx.restore();
+}
+function snapStep(g) { return (S.opts.grid && S.opts.gridSnap) ? Math.max(2, S.opts.gridStep) * g.unit : 0; }
+
+/**
+ * วาดแปลน + จุดติดตั้ง ลงใน ctx  (ใช้ทั้งหน้าจอและส่งออก)
+ * o = {F, img, g, v, markers, sel:Set, plate, labelMode, coverage, coverageM, grid, ui:bool, width, height}
+ */
+function drawScene(ctx, o) {
+  var F = o.F, g = o.g, v = o.v;
+  ctx.save();
+  ctx.translate(v.tx, v.ty); ctx.rotate(g.th); ctx.scale(v.k, v.k); ctx.translate(-g.W / 2, -g.H / 2);
+  if (o.ui) { ctx.shadowColor = 'rgba(15,23,42,.35)'; ctx.shadowBlur = 14; }
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, g.W, g.H);
+  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(o.img, 0, 0, g.W, g.H);
+  if (o.grid) drawGrid(ctx, o, g, v);
+  ctx.restore();
+
+  var list = o.markers;
+  // วงรัศมีครอบคลุม
+  if (o.coverage && F.mPerUnit > 0) {
+    var rpx = (o.coverageM / F.mPerUnit) * v.k;
+    ctx.save();
+    list.forEach(function (m) {
+      var t = typeById(m.typeId);
+      if (!t || t.category !== 'ext' || m.status === 'removed') return;
+      var p = toScreen(g, v, m.x * g.W, m.y * g.H);
+      ctx.beginPath(); ctx.arc(p.x, p.y, rpx, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(234,88,12,.07)'; ctx.fill();
+      ctx.setLineDash([6, 5]); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(234,88,12,.55)'; ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  // marker: วาดตัวที่ไม่ได้เลือกก่อน แล้วตามด้วยตัวที่เลือก
+  var order = list.filter(function (m) { return !o.sel || !o.sel.has(m.id); })
+    .concat(list.filter(function (m) { return o.sel && o.sel.has(m.id); }));
+  order.forEach(function (m) { drawMarker(ctx, m, o); });
+}
+
+/** ซ่อนชื่อรายจุด: hideLabel '1' = ซ่อน, '0' = แสดง, ว่าง = ตามค่าของชนิด */
+function labelHidden(m, t) {
+  if (m.hideLabel === '1') return true;
+  if (m.hideLabel === '0') return false;
+  return !!(t && t.hideLabel);
+}
+FP.labelHidden = labelHidden;
+
+/** กรอบสี: marker.frame '1' = ซ่อน, '0' = แสดง, ว่าง = ตามชนิด (hideFrame) */
+function frameHidden(m, t) {
+  if (m.frame === '1') return true;
+  if (m.frame === '0') return false;
+  return !!(t && t.hideFrame);
+}
+function frameColor(m, t) {
+  var cat = t && catById(t.category);
+  return m.color || (t && t.color) || (cat && cat.color) || '#2563eb';
+}
+/** สีตัวอักษรรหัส/ชื่อใต้ไอคอน: ราย marker > ราย type > ค่าเริ่มต้น (#111827) */
+function labelColor(m, t) { return m.labelColor || (t && t.labelColor) || '#111827'; }
+function lumOf(hex) { var n = parseInt(String(hex).replace('#', ''), 16) || 0, r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
+FP.frameHidden = frameHidden; FP.frameColor = frameColor; FP.labelColor = labelColor;
+
+function drawMarker(ctx, m, o) {
+  var b = markerBox(m, o.g, o.v, o.F);
+  if (!b.t) return;
+  var col = frameColor(m, b.t);
+  var x = b.cx, y = b.cy;
+  if (x < -200 || y < -200 || x > o.width + 200 || y > o.height + 200) { if (!o.noCull) return; }
+  ctx.save();
+  if (m.status === 'removed') ctx.globalAlpha = 0.38;
+  var px = x - b.w / 2 - b.pad, py = y - b.h / 2 - b.pad, pw = b.w + b.pad * 2, ph = b.h + b.pad * 2;
+  if (o.plate && !frameHidden(m, b.t)) {
+    roundRect(ctx, px, py, pw, ph, Math.max(3, b.s * 0.16));
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill();
+    ctx.lineWidth = Math.max(1.5, b.s * 0.05); ctx.strokeStyle = col; ctx.stroke();
+  } else {
+    ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = Math.max(2, b.s * 0.12);
+  }
+  if (b.ic && b.ic.img) {
+    ctx.save(); ctx.translate(x, y);
+    if (m.angle) ctx.rotate(m.angle * Math.PI / 180);
+    ctx.drawImage(b.ic.img, -b.w / 2, -b.h / 2, b.w, b.h);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = col; ctx.fillRect(x - b.w / 2, y - b.h / 2, b.w, b.h);
+  }
+  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+  // สถานะที่ไม่ปกติ
+  if (m.status && m.status !== 'installed') {
+    var st = STATUS[m.status];
+    if (st) {
+      var rr = Math.max(3.5, b.s * 0.13);
+      ctx.beginPath(); ctx.arc(px + pw, py, rr, 0, 7); ctx.fillStyle = st.color; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    }
+  }
+  if (m._virt && m._qty > 1) {
+    var br = Math.max(7, b.s * 0.2);
+    ctx.beginPath(); ctx.arc(px + pw, py, br, 0, 7); ctx.fillStyle = '#111827'; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '700 ' + Math.max(8, br * 1.05) + 'px ' + TH_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('×' + m._qty, px + pw, py + 0.5);
+  }
+  ctx.restore();
+
+  // ข้อความ
+  var lm = o.labelMode;
+  if (lm && lm !== 'none' && !labelHidden(m, b.t)) {
+    var lines = [];
+    if ((lm === 'code' || lm === 'both') && m.code) lines.push(m.code);
+    if ((lm === 'label' || lm === 'both') && m.label) lines.push(m.label);
+    var fs = clamp(b.s * 0.3, 0, 46);
+    if (lines.length && fs >= 6.5) {
+      ctx.save();
+      ctx.font = '600 ' + fs + 'px ' + TH_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2.5, fs * 0.3); var lc = labelColor(m, b.t); ctx.strokeStyle = lumOf(lc) > 0.62 ? 'rgba(17,24,39,.92)' : 'rgba(255,255,255,.95)'; ctx.fillStyle = lc;
+      lines.forEach(function (ln, i) {
+        var ty = py + ph + 1 + i * fs * 1.15;
+        ctx.strokeText(ln, x, ty); ctx.fillText(ln, x, ty);
+      });
+      ctx.restore();
+    }
+  }
+  // เลือกอยู่
+  if (o.sel && o.sel.has(m.id)) {
+    ctx.save();
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#2563eb';
+    roundRect(ctx, px - 3, py - 3, pw + 6, ph + 6, Math.max(4, b.s * 0.18)); ctx.stroke();
+    if (o.sel.size === 1 && o.ui && o.canEdit !== false) {
+      ctx.setLineDash([]); ctx.fillStyle = '#fff'; ctx.lineWidth = 2;
+      var hs = o.phone ? 16 : 9;
+      ctx.fillRect(px + pw + 3 - hs / 2, py + ph + 3 - hs / 2, hs, hs); ctx.strokeRect(px + pw + 3 - hs / 2, py + ph + 3 - hs / 2, hs, hs);
+    }
+    ctx.restore();
+  }
+}
+FP.drawScene = drawScene; FP.markerBox = markerBox;
+
+/* ----------------------------------------------------------- canvas setup */
+var cv, ctx, stage, dpr = 1, cw = 0, ch = 0, drawQueued = false;
+function resizeCanvas() {
+  var r = stage.getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1;
+  cw = Math.max(10, r.width); ch = Math.max(10, r.height);
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  if (S.autoFit && S.img) fitView(); else paintSoon();
+}
+function paintSoon() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(function () { drawQueued = false; paint(); }); }
+FP.paint = paintSoon;
+
+function paint() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+  var F = curFloor();
+  if (!F || !S.img) return;
+  var g = geom(F, S.img);
+  var mk = displayMarkers(F.id);
+  drawScene(ctx, {
+    F: F, img: S.img, g: g, v: S.view, markers: mk, sel: S.sel, phone: S.phone, canEdit: canEdit(), plate: S.opts.plate, labelMode: S.opts.labelMode,
+    coverage: S.opts.coverage, coverageM: parseFloat(S.cfg.coverageRadiusM) || 20, grid: S.opts.grid && S.opts.gridLines, gridStep: S.opts.gridStep, gridMajor: S.opts.gridMajor, gridColor: S.opts.gridColor, gridAlpha: S.opts.gridAlpha, focusType: S.focusType, ui: true, width: cw, height: ch
+  });
+  // ghost ขณะวาง
+  if (S.tool === 'place' && S.placeType && S.hover) {
+    var t = typeById(S.placeType), ic = iconOf(t);
+    if (t && ic && ic.img) {
+      var sz = (t.size) * (F.iconScale || 1) * g.unit * S.view.k;
+      var w = ic.w >= ic.h ? sz : sz * ic.w / ic.h, hh = ic.w >= ic.h ? sz * ic.h / ic.w : sz;
+      ctx.save(); ctx.globalAlpha = 0.65; ctx.drawImage(ic.img, S.hover.x - w / 2, S.hover.y - hh / 2, w, hh);
+      ctx.globalAlpha = 1; ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(S.hover.x - 7, S.hover.y); ctx.lineTo(S.hover.x + 7, S.hover.y); ctx.moveTo(S.hover.x, S.hover.y - 7); ctx.lineTo(S.hover.x, S.hover.y + 7); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  // วัดระยะ / ตั้งสเกล / ปรับแนว
+  if (S.pts.length) {
+    ctx.save();
+    var ps = S.pts.map(function (p) { return toScreen(g, S.view, p.x, p.y); });
+    if (S.pts.length === 1 && S.hover) ps.push(S.hover);
+    ctx.lineWidth = 2; ctx.strokeStyle = '#2563eb'; ctx.fillStyle = '#2563eb';
+    ctx.beginPath(); ps.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); ctx.stroke();
+    ps.forEach(function (p) { ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, 7); ctx.fill(); });
+    if (ps.length === 2) {
+      var a, b;
+      if (S.pts.length === 2) { a = S.pts[0]; b = S.pts[1]; } else { a = S.pts[0]; b = toImage(g, S.view, ps[1].x, ps[1].y); }
+      var dpx = Math.hypot(a.x - b.x, a.y - b.y);
+      var txt = F.mPerUnit > 0 ? (dpx * F.mPerUnit).toFixed(2) + ' ม.' : Math.round(dpx) + ' px (ยังไม่ตั้งสเกล)';
+      ctx.font = '600 13px ' + TH_FONT; ctx.textAlign = 'center';
+      var mx = (ps[0].x + ps[1].x) / 2, my = (ps[0].y + ps[1].y) / 2 - 10;
+      ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeText(txt, mx, my); ctx.fillStyle = '#1d4ed8'; ctx.fillText(txt, mx, my);
+    }
+    ctx.restore();
+  }
+  // rubber band
+  if (drag && drag.type === 'band') {
+    ctx.save(); ctx.fillStyle = 'rgba(37,99,235,.10)'; ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1;
+    var rx = Math.min(drag.sx, drag.cx), ry = Math.min(drag.sy, drag.cy);
+    ctx.fillRect(rx, ry, Math.abs(drag.cx - drag.sx), Math.abs(drag.cy - drag.sy));
+    ctx.strokeRect(rx, ry, Math.abs(drag.cx - drag.sx), Math.abs(drag.cy - drag.sy));
+    ctx.restore();
+  }
+  updateHud();
+}
+
+/* ------------------------------------------------------------------- view */
+function fitView() {
+  var g = G(); if (!g) return;
+  var bb = bboxSize(g);
+  var k = Math.min(cw / bb.w, ch / bb.h) * 0.95;
+  S.view = { tx: cw / 2, ty: ch / 2, k: k };
+  S.views[S.cur] = null; S.autoFit = true;
+  afterView();
+}
+function afterView() {
+  var el = $('#zoomPct'); if (el) {
+    var g = G(); var fit = 1;
+    if (g) { var bb = bboxSize(g); fit = Math.min(cw / bb.w, ch / bb.h) * 0.95; }
+    el.textContent = Math.round(S.view.k / fit * 100) + '%';
+  }
+  paintSoon();
+}
+function zoomAt(f, sx, sy) {
+  var g = G(); if (!g) return;
+  sx = sx == null ? cw / 2 : sx; sy = sy == null ? ch / 2 : sy;
+  var bb = bboxSize(g), fit = Math.min(cw / bb.w, ch / bb.h);
+  var p = toImage(g, S.view, sx, sy);
+  S.autoFit = false;
+  S.view.k = clamp(S.view.k * f, fit * 0.2, fit * 60);
+  var s2 = toScreen(g, S.view, p.x, p.y);
+  S.view.tx += sx - s2.x; S.view.ty += sy - s2.y;
+  S.views[S.cur] = clone(S.view);
+  afterView();
+}
+function panBy(dx, dy) { S.autoFit = false; S.view.tx += dx; S.view.ty += dy; S.views[S.cur] = clone(S.view); afterView(); }
+FP.fitView = fitView; FP.zoomAt = zoomAt; FP.panBy = panBy; FP.btnBusy = btnBusy; FP.netStart = netStart;
+/** โครงโหลด (shimmer) สำหรับรายการที่กำลังรอข้อมูล */
+FP.skeleton = function (rows) {
+  var w = h('div', { class: 'skelbox', 'aria-busy': 'true', 'aria-label': 'กำลังโหลด' });
+  for (var i = 0; i < (rows || 3); i++) w.appendChild(h('div', { class: 'skel', style: { height: '44px', marginBottom: '8px', opacity: String(1 - i * 0.18) } }));
+  return w;
+};
+
+/* ---------------------------------------------------------------- floors */
+function setFloor(id) {
+  var F = S.floors.find(function (f) { return f.id === id; });
+  if (!F) return Promise.resolve();
+  $('#loading').hidden = false; var endNet = netStart(false, null);
+  return getPlanImage(F).then(function (img) {
+    S.cur = id; S.img = img; S.sel.clear(); S.pts = [];
+    try { localStorage.setItem('fp_last_floor', id); } catch (e) { }
+    if (S.views[id]) { S.view = clone(S.views[id]); afterView(); } else fitView();
+    emit('floor'); emit('selection'); emit('markers');
+    paintSoon();
+  }).catch(function (e) {
+    toast('โหลดแปลนไม่สำเร็จ: ' + e.message, 'err');
+    S.cur = id; S.img = null; emit('floor'); paintSoon();
+  }).then(function () { endNet(); $('#loading').hidden = true; });
+}
+
+function visibleFloors() { return S.floors.filter(function (f) { return f.visible !== false; }); }
+function stepFloor(d) {
+  var vf = visibleFloors(); if (!vf.length) return;
+  var i = vf.findIndex(function (f) { return f.id === S.cur; });
+  i = clamp((i < 0 ? 0 : i) + d, 0, vf.length - 1);
+  setFloor(vf[i].id);
+}
+
+/* ------------------------------------------------- save state / autosave */
+function setSave(state, msg) {
+  S.saveState = state;
+  var el = $('#saveState'); if (!el) return;
+  el.className = state;
+  el.textContent = msg || ({ ok: 'บันทึกแล้ว', busy: 'กำลังบันทึก…', err: 'บันทึกไม่สำเร็จ', dirty: 'มีการแก้ไข…' }[state] || '');
+  if (state === 'err') el.title = S.saveErr || '';
+}
+var flushTimer = null;
+function schedFlush(ms) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, ms == null ? 1200 : ms); }
+
+function serverMarker(m) {
+  return { id: m.id, floorId: m.floorId, typeId: m.typeId, x: m.x, y: m.y, size: m.size || 0, angle: m.angle || 0, code: m.code || '', label: m.label || '', status: m.status || 'installed', serial: m.serial || '', expire: m.expire || '', note: m.note || '', hideLabel: m.hideLabel || '', frame: m.frame || '', color: m.color || '', labelColor: m.labelColor || '', contents: m.contents || null };
+}
+
+function flush() {
+  if (S.saving) return Promise.resolve();
+  if (!S.dirty.ups.size && !S.dirty.dels.size) { return Promise.resolve(); }
+  S.saving = true; setSave('busy');
+  var ups = [], dels = [];
+  S.dirty.ups.forEach(function (id) { var m = S.byId.get(id); if (m) ups.push(serverMarker(m)); });
+  S.dirty.dels.forEach(function (id) { dels.push(id); });
+  var upIds = ups.map(function (m) { return m.id; });
+  S.dirty.ups.clear(); S.dirty.dels.clear();
+  return api('api_saveMarkers', S.cur, ups, dels).then(function () {
+    S.saving = false; S.saveErr = '';
+    if (S.dirty.ups.size || S.dirty.dels.size) { setSave('dirty'); schedFlush(300); } else setSave('ok');
+  }).catch(function (e) {
+    S.saving = false; S.saveErr = e.message;
+    upIds.forEach(function (id) { if (S.byId.has(id)) S.dirty.ups.add(id); });
+    dels.forEach(function (id) { S.dirty.dels.add(id); });
+    setSave('err', 'บันทึกไม่สำเร็จ – จะลองใหม่');
+    toast('บันทึกไม่สำเร็จ: ' + e.message, 'err');
+    schedFlush(7000);
+  });
+}
+function hasPending() { return S.dirty.ups.size > 0 || S.dirty.dels.size > 0 || S.saving; }
+window.addEventListener('beforeunload', function (e) { if (hasPending()) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ------------------------------------------------------ undo / commit */
+function markDirty(id) {
+  if (S.byId.has(id)) { S.dirty.ups.add(id); S.dirty.dels.delete(id); } else { S.dirty.dels.add(id); S.dirty.ups.delete(id); }
+}
+function setState(c, which) {
+  var st = c[which];
+  var i = S.markers.findIndex(function (m) { return m.id === c.id; });
+  if (st == null) { if (i >= 0) S.markers.splice(i, 1); S.byId.delete(c.id); S.sel.delete(c.id); }
+  else if (i >= 0) { S.markers[i] = clone(st); S.byId.set(c.id, S.markers[i]); }
+  else { var cp = clone(st); S.markers.push(cp); S.byId.set(c.id, cp); }
+  markDirty(c.id);
+}
+function afterChange() {
+  S.lastEdit = Date.now(); setSave('dirty'); schedFlush(); paintSoon(); emit('markers'); emit('selection');
+}
+/** changes: [{id, before, after}] */
+function commit(changes, key) {
+  if (!canEdit()) { toast('บัญชีนี้เป็นผู้ดูอย่างเดียว', 'err'); return; }
+  changes = changes.filter(function (c) { return JSON.stringify(c.before) !== JSON.stringify(c.after); });
+  if (!changes.length) return;
+  var top = S.undo[S.undo.length - 1];
+  var now = Date.now();
+  if (key && top && top.key === key && now - top.t < 1500 && top.changes.length === changes.length &&
+    top.changes.every(function (c, i) { return c.id === changes[i].id; })) {
+    top.changes.forEach(function (c, i) { c.after = changes[i].after; }); top.t = now;
+  } else {
+    S.undo.push({ changes: clone(changes), key: key || null, t: now });
+    if (S.undo.length > 300) S.undo.shift();
+  }
+  S.redo = [];
+  changes.forEach(function (c) { setState(c, 'after'); });
+  afterChange(); emit('history');
+}
+function undo() {
+  var e = S.undo.pop(); if (!e) return;
+  e.changes.forEach(function (c) { setState(c, 'before'); });
+  S.redo.push(e); e.key = null; afterChange(); emit('history');
+}
+function redo() {
+  var e = S.redo.pop(); if (!e) return;
+  e.changes.forEach(function (c) { setState(c, 'after'); });
+  S.undo.push(e); e.key = null; afterChange(); emit('history');
+}
+/** แก้ marker หลายตัวด้วย patch (object หรือ function(m)->patch) */
+/** สลับซ่อน/แสดงชื่อของจุดที่เลือก (ปุ่มลัด L): ถ้ามีจุดที่ยังแสดงอยู่ → ซ่อนทั้งหมด, ถ้าซ่อนอยู่หมด → แสดงทั้งหมด */
+function toggleLabels() {
+  if (!S.sel.size || !canEdit()) return;
+  var ms = [];
+  S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) ms.push(m); });
+  if (!ms.length) return;
+  var anyShown = ms.some(function (m) { return !labelHidden(m, typeById(m.typeId)); });
+  patchMarkers(ms.map(function (m) { return m.id; }), { hideLabel: anyShown ? '1' : '0' });
+}
+FP.toggleLabels = toggleLabels;
+
+function patchMarkers(ids, patch, key) {
+  var ch = [];
+  ids.forEach(function (id) {
+    var m = S.byId.get(id); if (!m) return;
+    var p = typeof patch === 'function' ? patch(m) : patch;
+    var after = Object.assign({}, clone(m), p);
+    ch.push({ id: id, before: clone(m), after: after });
+  });
+  commit(ch, key);
+}
+
+/* ---------------------------------------------------------- new markers */
+function floorTag(F) {
+  var s = String(F.name || '').replace(/ชั้น|level|floor|fl\.?/gi, '').replace(/\s+/g, '').replace(/[^\wก-๙.\-]/g, '');
+  return (s || String(S.floors.indexOf(F) + 1)).substring(0, 8);
+}
+function nextCode(typeId, F, extraTaken) {
+  var t = typeById(typeId), cat = t && catById(t.category);
+  var prefix = (cat && cat.prefix) || 'XX';
+  var head = prefix + '-' + floorTag(F) + '-';
+  var max = 0;
+  var scan = function (code) { if (code && code.indexOf(head) === 0) { var n = parseInt(code.slice(head.length), 10); if (n > max) max = n; } };
+  S.markers.forEach(function (m) { if (m.floorId === F.id) scan(m.code); });
+  (extraTaken || []).forEach(scan);
+  return head + String(max + 1).padStart(2, '0');
+}
+function newMarker(typeId, F, nx, ny, taken) {
+  return { id: uid(), floorId: F.id, typeId: typeId, x: nx, y: ny, size: 0, angle: 0, code: nextCode(typeId, F, taken), label: '', status: 'installed', serial: '', expire: '', note: '', hideLabel: '', frame: '', color: '', labelColor: '', contents: null };
+}
+function placeAt(sx, sy) {
+  var F = curFloor(), g = G(); if (!F || !g || !S.placeType) return;
+  var p = toImage(g, S.view, sx, sy);
+  if (p.x < 0 || p.y < 0 || p.x > g.W || p.y > g.H) { toast('คลิกภายในพื้นที่แปลน'); return; }
+  var st = snapStep(g); if (st) { p.x = Math.round(p.x / st) * st; p.y = Math.round(p.y / st) * st; }
+  var m = newMarker(S.placeType, F, p.x / g.W, p.y / g.H);
+  commit([{ id: m.id, before: null, after: m }]);
+  S.sel = new Set([m.id]); emit('selection'); paintSoon();
+}
+function deleteSelected() {
+  if (!S.sel.size) return;
+  var ch = [];
+  S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) ch.push({ id: id, before: clone(m), after: null }); });
+  S.sel.clear(); commit(ch);
+}
+function duplicateSelected() {
+  var F = curFloor(), g = G(); if (!F || !g || !S.sel.size) return;
+  var off = 24 * g.unit, ch = [], taken = [], ns = new Set();
+  S.sel.forEach(function (id) {
+    var m = S.byId.get(id); if (!m) return;
+    var c = clone(m); c.id = uid(); c.x = clamp(m.x + off / g.W, 0, 1); c.y = clamp(m.y + off / g.H, 0, 1);
+    c.code = nextCode(m.typeId, F, taken); taken.push(c.code); c.serial = '';
+    ch.push({ id: c.id, before: null, after: c }); ns.add(c.id);
+  });
+  commit(ch); S.sel = ns; emit('selection'); paintSoon();
+}
+function copySelected() {
+  S.clip = []; S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) S.clip.push(clone(m)); });
+  if (S.clip.length) toast('คัดลอก ' + S.clip.length + ' รายการ');
+}
+function pasteClip() {
+  var F = curFloor(), g = G(); if (!F || !g || !S.clip.length) return;
+  var ch = [], ns = new Set(), taken = [];
+  var off = 20 * g.unit;
+  S.clip.forEach(function (m0) {
+    var c = clone(m0); c.id = uid(); c.floorId = F.id;
+    var same = m0.floorId === F.id;
+    c.x = clamp(m0.x + (same ? off / g.W : 0), 0, 1); c.y = clamp(m0.y + (same ? off / g.H : 0), 0, 1);
+    c.code = nextCode(c.typeId, F, taken); taken.push(c.code); c.serial = '';
+    ch.push({ id: c.id, before: null, after: c }); ns.add(c.id);
+  });
+  commit(ch); S.sel = ns; emit('selection'); paintSoon();
+}
+
+/** จัดแนว / กระจาย ในมุมมองหน้าจอ */
+function alignSelected(mode) {
+  var g = G(); if (!g || S.sel.size < 2) return;
+  var items = [];
+  S.sel.forEach(function (id) { var m = S.byId.get(id); if (m) { var p = toScreen(g, { tx: 0, ty: 0, k: 1 }, m.x * g.W, m.y * g.H); items.push({ m: m, x: p.x, y: p.y }); } });
+  var xs = items.map(function (i) { return i.x; }), ys = items.map(function (i) { return i.y; });
+  var minx = Math.min.apply(null, xs), maxx = Math.max.apply(null, xs), miny = Math.min.apply(null, ys), maxy = Math.max.apply(null, ys);
+  items.forEach(function (i) {
+    if (mode === 'left') i.x = minx; else if (mode === 'right') i.x = maxx; else if (mode === 'cx') i.x = (minx + maxx) / 2;
+    else if (mode === 'top') i.y = miny; else if (mode === 'bottom') i.y = maxy; else if (mode === 'cy') i.y = (miny + maxy) / 2;
+  });
+  if (mode === 'dh' || mode === 'dv') {
+    var key = mode === 'dh' ? 'x' : 'y';
+    items.sort(function (a, b) { return a[key] - b[key]; });
+    var lo = items[0][key], hi = items[items.length - 1][key];
+    items.forEach(function (it, idx) { it[key] = lo + (hi - lo) * idx / (items.length - 1); });
+  }
+  var ch = items.map(function (i) {
+    var ip = toImageNoView(g, i.x, i.y);
+    var before = clone(i.m), after = clone(i.m); after.x = ip.x / g.W; after.y = ip.y / g.H;
+    return { id: i.m.id, before: before, after: after };
+  });
+  commit(ch);
+}
+function toImageNoView(g, sx, sy) { return toImage(g, { tx: 0, ty: 0, k: 1 }, sx, sy); }
+
+/** ย้าย/ย่อขยาย/หมุน marker ทุกตัวในชั้น (ใช้เมื่อแปลนอัปเดต) */
+function transformAll(dxPct, dyPct, scalePct, rotDeg) {
+  var F = curFloor(), g = G(); if (!F || !g) return;
+  var s = (scalePct || 100) / 100, a = (rotDeg || 0) * Math.PI / 180, c = Math.cos(a), si = Math.sin(a);
+  var ch = markersOf(F.id).map(function (m) {
+    var x = (m.x - 0.5) * g.W, y = (m.y - 0.5) * g.H;
+    var nx = (c * x - si * y) * s, ny = (si * x + c * y) * s;
+    var after = clone(m); after.x = clamp(nx / g.W + 0.5 + (dxPct || 0) / 100, -0.2, 1.2); after.y = clamp(ny / g.H + 0.5 + (dyPct || 0) / 100, -0.2, 1.2);
+    return { id: m.id, before: clone(m), after: after };
+  });
+  commit(ch);
+}
+
+FP.nextCode = nextCode; FP.floorTag = floorTag;
+
+/* ----------------------------------------------------------- interaction */
+var drag = null, pointers = new Map(), spaceDown = false, lastTap = null;
+S.phone = false; S.bandMode = false;
+
+function evPos(e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+
+function hitTest(sx, sy) {
+  var F = curFloor(), g = G(); if (!F || !g) return null;
+  var list = displayMarkers(F.id);
+  var selected = list.filter(function (m) { return S.sel.has(m.id); });
+  var rest = list.filter(function (m) { return !S.sel.has(m.id); });
+  var order = rest.concat(selected);
+  for (var i = order.length - 1; i >= 0; i--) {
+    var b = markerBox(order[i], g, S.view, F);
+    var sl = S.phone ? 6 : 2, mn = S.phone ? 18 : 8;
+    var hw = b.w / 2 + b.pad + sl, hh = b.h / 2 + b.pad + sl;
+    if (Math.abs(sx - b.cx) <= Math.max(hw, mn) && Math.abs(sy - b.cy) <= Math.max(hh, mn)) return order[i];
+  }
+  return null;
+}
+function resizeHandleHit(sx, sy) {
+  if (S.sel.size !== 1) return null;
+  var F = curFloor(), g = G(); var m = S.byId.get(Array.from(S.sel)[0]); if (!m || !F || !g) return null;
+  var b = markerBox(m, g, S.view, F);
+  var hx = b.cx + b.w / 2 + b.pad + 3, hy = b.cy + b.h / 2 + b.pad + 3;
+  // จอสัมผัส: ขยายจุดจับให้กดง่ายขึ้น แต่ถ้านิ้วอยู่ในกรอบไอคอนเอง (ไอคอนเล็ก) ให้ถือว่าจะย้ายไอคอน ไม่ใช่ปรับขนาด
+  var inside = Math.abs(sx - b.cx) <= b.w / 2 + b.pad && Math.abs(sy - b.cy) <= b.h / 2 + b.pad;
+  var hr = !S.phone ? 9 : (!inside ? 22 : ((b.w < 28 || b.h < 28) ? 0 : 9));   // ไอคอนเล็กบนจอสัมผัส: แตะที่ตัวไอคอน = ย้าย เสมอ
+  if (Math.abs(sx - hx) <= hr && Math.abs(sy - hy) <= hr) return { m: m, b: b };
+  return null;
+}
+
+function onDown(e) {
+  cv.focus();
+  var pos = evPos(e);
+  pointers.set(e.pointerId, { x: pos.x, y: pos.y, type: e.pointerType });
+  try { cv.setPointerCapture(e.pointerId); } catch (er) { }
+  if (pointers.size === 2) { startPinch(); return; }
+  if (pointers.size > 2) return;
+  var F = curFloor(), g = G();
+  if (!F || !g) return;
+  var panWanted = S.tool === 'pan' || spaceDown || e.button === 1 || e.button === 2;
+  if (panWanted) { drag = { type: 'pan', lx: pos.x, ly: pos.y }; return; }
+  if (e.button !== 0) return;
+
+  if (S.tool === 'measure' || S.tool === 'calibrate' || S.tool === 'level') {
+    drag = { type: 'tap', sx: pos.x, sy: pos.y, moved: false, lx: pos.x, ly: pos.y }; return;
+  }
+  if (S.tool === 'place') { drag = { type: 'tap', sx: pos.x, sy: pos.y, moved: false, lx: pos.x, ly: pos.y }; return; }
+
+  // select tool
+  var rh = canEdit() ? resizeHandleHit(pos.x, pos.y) : null;
+  if (rh) {
+    drag = { type: 'resize', id: rh.m.id, before: clone(rh.m), cx: rh.b.cx, cy: rh.b.cy, d0: Math.hypot(pos.x - rh.b.cx, pos.y - rh.b.cy), s0: typeSize(rh.m) };
+    return;
+  }
+  var hit = hitTest(pos.x, pos.y);
+  var multi = e.shiftKey || e.ctrlKey || e.metaKey;
+  var touchy = e.pointerType !== 'mouse';
+  if (hit && touchy && !multi && !S.sel.has(hit.id)) {
+    // สัมผัส: แตะครั้งแรก = เลือก (ลากต่อ = เลื่อนแปลน) ต้องแตะซ้ำ/ลากที่ไอคอนที่เลือกแล้วจึงจะย้าย กันย้ายพลาดตอนเลื่อนแปลน
+    S.sel = new Set([hit.id]); emit('selection'); paintSoon();
+    drag = { type: 'pan', lx: pos.x, ly: pos.y, moved: false, sx: pos.x, sy: pos.y, keepSel: true, hitId: hit.id };
+    return;
+  }
+  if (hit) {
+    if (multi) { if (S.sel.has(hit.id)) S.sel.delete(hit.id); else S.sel.add(hit.id); emit('selection'); paintSoon(); if (!S.sel.has(hit.id)) return; }
+    else if (!S.sel.has(hit.id)) { S.sel = new Set([hit.id]); emit('selection'); }
+    if (!canEdit()) { paintSoon(); return; }
+    var before = new Map(); S.sel.forEach(function (id) { before.set(id, clone(S.byId.get(id))); });
+    drag = { type: 'move', start: toImage(g, S.view, pos.x, pos.y), before: before, moved: false };
+    paintSoon();
+    return;
+  }
+  if (e.pointerType === 'mouse' || S.bandMode) drag = { type: 'band', sx: pos.x, sy: pos.y, cx: pos.x, cy: pos.y, add: multi || (S.bandMode && S.bandAdd) };
+  else drag = { type: 'pan', lx: pos.x, ly: pos.y, tapSel: true, moved: false, sx: pos.x, sy: pos.y };
+}
+
+function onMove(e) {
+  var pos = evPos(e);
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: pos.x, y: pos.y, type: e.pointerType });
+  S.hover = pos;
+  if (pointers.size === 2) { updatePinch(); return; }
+  if (!drag) {
+    if (S.tool === 'place' || S.pts.length) paintSoon();
+    cursorFor(pos);
+    return;
+  }
+  var g = G();
+  if (drag.type === 'pan') {
+    panBy(pos.x - drag.lx, pos.y - drag.ly); drag.lx = pos.x; drag.ly = pos.y;
+    if ((drag.tapSel || drag.keepSel) && Math.hypot(pos.x - drag.sx, pos.y - drag.sy) > 6) drag.moved = true;
+  } else if (drag.type === 'tap') {
+    if (Math.hypot(pos.x - drag.sx, pos.y - drag.sy) > 6) drag.moved = true;
+    if (drag.moved) { panBy(pos.x - drag.lx, pos.y - drag.ly); }
+    drag.lx = pos.x; drag.ly = pos.y;
+  } else if (drag.type === 'band') {
+    drag.cx = pos.x; drag.cy = pos.y; paintSoon();
+  } else if (drag.type === 'move' && g) {
+    var cur = toImage(g, S.view, pos.x, pos.y);
+    var dx = cur.x - drag.start.x, dy = cur.y - drag.start.y;
+    if (!drag.moved && Math.hypot(dx, dy) * S.view.k < 3) return;
+    drag.moved = true;
+    var snap = snapStep(g);
+    drag.before.forEach(function (b, id) {
+      var m = S.byId.get(id); if (!m) return;
+      var nx = b.x * g.W + dx, ny = b.y * g.H + dy;
+      if (snap) { nx = Math.round(nx / snap) * snap; ny = Math.round(ny / snap) * snap; }
+      m.x = clamp(nx / g.W, -0.2, 1.2); m.y = clamp(ny / g.H, -0.2, 1.2);
+    });
+    paintSoon();
+  } else if (drag.type === 'resize') {
+    var d = Math.hypot(pos.x - drag.cx, pos.y - drag.cy);
+    var m = S.byId.get(drag.id); if (m && drag.d0 > 0) { m.size = clamp(Math.round(drag.s0 * d / drag.d0), 6, 300); paintSoon(); emit('liveprops'); }
+  }
+}
+
+function onUp(e) {
+  var pos = evPos(e);
+  var wasPinch = pointers.size >= 2;
+  pointers.delete(e.pointerId);
+  try { cv.releasePointerCapture(e.pointerId); } catch (er) { }
+  if (wasPinch) { drag = null; pinch = null; if (pointers.size === 1) { var rest = Array.from(pointers.values())[0]; drag = { type: 'pan', lx: rest.x, ly: rest.y }; } return; }
+  var d = drag; drag = null;
+  if (!d) return;
+  var F = curFloor(), g = G();
+  if (d.type === 'tap' && !d.moved && F && g) {
+    if (S.tool === 'place') placeAt(pos.x, pos.y);
+    else tapMeasure(pos);
+  } else if (d.type === 'band') {
+    var x1 = Math.min(d.sx, d.cx), x2 = Math.max(d.sx, d.cx), y1 = Math.min(d.sy, d.cy), y2 = Math.max(d.sy, d.cy);
+    if (x2 - x1 < 4 && y2 - y1 < 4) { if (!d.add && S.sel.size) { S.sel.clear(); emit('selection'); } }
+    else if (F && g) {
+      var ns = d.add ? new Set(S.sel) : new Set();
+      displayMarkers(F.id).forEach(function (m) { var p = toScreen(g, S.view, m.x * g.W, m.y * g.H); if (p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2) ns.add(m.id); });
+      S.sel = ns; emit('selection');
+    }
+    paintSoon();
+  } else if (d.type === 'pan' && (d.tapSel || d.keepSel) && !d.moved) {
+    var now = Date.now(), dbl = lastTap && now - lastTap.t < 380 && Math.hypot(pos.x - lastTap.x, pos.y - lastTap.y) < 28;
+    if (d.keepSel) {
+      if (dbl && lastTap.id === d.hitId && FP.openDetail) { lastTap = null; FP.openDetail(d.hitId); }
+      else lastTap = { t: now, x: pos.x, y: pos.y, id: d.hitId };
+    } else if (dbl && !lastTap.id) { lastTap = null; zoomAt(2, pos.x, pos.y); }
+    else { lastTap = { t: now, x: pos.x, y: pos.y, id: null }; if (S.sel.size) { S.sel.clear(); emit('selection'); paintSoon(); } }
+  } else if (d.type === 'move') {
+    if (!d.moved && d.before.size === 1 && e.pointerType !== 'mouse') {
+      var id1 = Array.from(d.before.keys())[0], now2 = Date.now();
+      if (lastTap && lastTap.id === id1 && now2 - lastTap.t < 380 && FP.openDetail) { lastTap = null; FP.openDetail(id1); } else lastTap = { t: now2, x: pos.x, y: pos.y, id: id1 };
+    }
+    if (d.moved) {
+      var ch = [];
+      d.before.forEach(function (b, id) { var m = S.byId.get(id); if (m) ch.push({ id: id, before: b, after: clone(m) }); });
+      // คืนค่า live แล้ว commit (commit จะ set state ใหม่)
+      commitAfterLive(ch);
+    }
+  } else if (d.type === 'resize') {
+    var m2 = S.byId.get(d.id);
+    if (m2) commitAfterLive([{ id: d.id, before: d.before, after: clone(m2) }]);
+  }
+}
+/** live edit เปลี่ยน state ไปแล้ว → ใส่ undo โดยไม่ต้องตั้งค่าซ้ำ */
+function commitAfterLive(ch) {
+  ch = ch.filter(function (c) { return JSON.stringify(c.before) !== JSON.stringify(c.after); });
+  if (!ch.length) return;
+  S.undo.push({ changes: clone(ch), key: null, t: Date.now() }); S.redo = [];
+  ch.forEach(function (c) { markDirty(c.id); });
+  afterChange(); emit('history');
+}
+
+/* ---- pinch */
+var pinch = null;
+function startPinch() {
+  var pts = Array.from(pointers.values());
+  var g = G(); if (!g || pts.length < 2) return;
+  drag = null;
+  var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  pinch = { d: d, mx: (pts[0].x + pts[1].x) / 2, my: (pts[0].y + pts[1].y) / 2 };
+}
+function updatePinch() {
+  if (!pinch) return;
+  var pts = Array.from(pointers.values());
+  var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  var mx = (pts[0].x + pts[1].x) / 2, my = (pts[0].y + pts[1].y) / 2;
+  panBy(mx - pinch.mx, my - pinch.my);
+  if (pinch.d > 0) zoomAt(d / pinch.d, mx, my);
+  pinch = { d: d, mx: mx, my: my };
+}
+
+/* ---- measure / calibrate / level */
+function tapMeasure(pos) {
+  var F = curFloor(), g = G(); if (!F || !g) return;
+  var p = toImage(g, S.view, pos.x, pos.y);
+  if (S.pts.length >= 2) S.pts = [];
+  S.pts.push(p);
+  if (S.pts.length === 2) {
+    var a = S.pts[0], b = S.pts[1], dpx = Math.hypot(a.x - b.x, a.y - b.y);
+    if (S.tool === 'calibrate') emit('calibrate', { dpx: dpx });
+    else if (S.tool === 'level') emit('level', { a: a, b: b });
+    else toast(F.mPerUnit > 0 ? 'ระยะ ' + (dpx * F.mPerUnit).toFixed(2) + ' เมตร' : 'ระยะ ' + Math.round(dpx) + ' px — ตั้งสเกลก่อนเพื่อดูเป็นเมตร');
+  }
+  paintSoon();
+}
+
+function cursorFor(pos) {
+  var c = 'default';
+  if (S.tool === 'pan' || spaceDown) c = 'grab';
+  else if (S.tool === 'place') c = 'crosshair';
+  else if (S.tool === 'measure' || S.tool === 'calibrate' || S.tool === 'level') c = 'crosshair';
+  else {
+    if (canEdit() && resizeHandleHit(pos.x, pos.y)) c = 'nwse-resize';
+    else if (hitTest(pos.x, pos.y)) c = 'move';
+  }
+  cv.style.cursor = c;
+}
+
+function onWheel(e) {
+  e.preventDefault();
+  var pos = evPos(e);
+  var f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0016));
+  zoomAt(f, pos.x, pos.y);
+}
+
+function setTool(t, typeId) {
+  S.tool = t; S.placeType = typeId || (t === 'place' ? S.placeType : null); S.pts = [];
+  if (t !== 'place') S.hover = null;
+  emit('tool'); paintSoon();
+}
+FP.setTool = setTool;
+
+function onKey(e) {
+  var tg = e.target;
+  if (tg && /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) && e.key !== 'Escape') {
+    // ช่องที่ไม่ได้พิมพ์ข้อความ (สไลเดอร์/ติ๊กถูก) ยังใช้คีย์ลัดได้ ยกเว้นลูกศรของสไลเดอร์
+    var plain = tg.tagName === 'INPUT' && /^(range|checkbox)$/.test(tg.type);
+    if (!plain || (tg.type === 'range' && e.key.indexOf('Arrow') === 0) || e.key === ' ') return;
+  }
+  var ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === ' ' && !spaceDown) { spaceDown = true; e.preventDefault(); return; }
+  if (ctrl && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if (ctrl && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+  if (ctrl && (e.key === 'c' || e.key === 'C')) { copySelected(); return; }
+  if (ctrl && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); pasteClip(); return; }
+  if (ctrl && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); duplicateSelected(); return; }
+  if (ctrl && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); var F = curFloor(); if (F) { S.sel = new Set(markersOf(F.id).map(function (m) { return m.id; })); emit('selection'); paintSoon(); } return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') { if (S.sel.size) { e.preventDefault(); deleteSelected(); } return; }
+  if (e.key === 'Escape') { if (S.tool !== 'select') setTool('select'); S.sel.clear(); S.pts = []; emit('selection'); paintSoon(); return; }
+  if (e.key === 'v' || e.key === 'V') { setTool('select'); return; }
+  if (e.key === 'h' || e.key === 'H') { setTool('pan'); return; }
+  if (e.key === 'm' || e.key === 'M') { setTool('measure'); return; }
+  if (e.key === 'l' || e.key === 'L') { toggleLabels(); return; }
+  if (e.key === '+' || e.key === '=') { zoomAt(1.25); return; }
+  if (e.key === '-' || e.key === '_') { zoomAt(0.8); return; }
+  if (e.key === '0') { fitView(); return; }
+  if (e.key === 'PageUp') { stepFloor(-1); return; }
+  if (e.key === 'PageDown') { stepFloor(1); return; }
+  if (e.key.indexOf('Arrow') === 0 && S.sel.size && canEdit()) {
+    e.preventDefault();
+    var g = G(); if (!g) return;
+    var step = (e.shiftKey ? 10 : 1) * g.unit * 2;
+    var dxs = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+    var dys = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+    // เลื่อนตามทิศบนหน้าจอ
+    var ip = toImage(g, { tx: 0, ty: 0, k: 1 }, dxs, dys), ip0 = toImage(g, { tx: 0, ty: 0, k: 1 }, 0, 0);
+    var dix = ip.x - ip0.x, diy = ip.y - ip0.y;
+    patchMarkers(Array.from(S.sel), function (m) { return { x: clamp(m.x + dix / g.W, -0.2, 1.2), y: clamp(m.y + diy / g.H, -0.2, 1.2) }; }, 'nudge');
+  }
+}
+function onKeyUp(e) { if (e.key === ' ') spaceDown = false; }
+
+/* ------------------------------------------------------------------- HUD */
+function updateHud() {
+  var hud = $('#hud'); if (!hud) return;
+  var F = curFloor();
+  var parts = [];
+  var tips = {
+    select: !canEdit() ? 'คลิกไอคอนเพื่อดูรายละเอียด • ลากพื้นที่ว่างเพื่อเลือกหลายจุด' : 'โหมดเลือก: คลิก/ลากเพื่อย้าย • ลากพื้นที่ว่างเพื่อเลือกหลายจุด • Space+ลาก = เลื่อนแปลน',
+    pan: 'โหมดเลื่อนแปลน (ลาก) • กด V เพื่อกลับไปโหมดเลือก',
+    place: 'โหมดวาง: คลิกบนแปลนเพื่อวาง • Esc เพื่อออก',
+    measure: 'วัดระยะ: คลิก 2 จุด', calibrate: 'ตั้งสเกล: คลิก 2 จุดที่รู้ระยะจริง', level: 'ปรับแนวแปลน: คลิก 2 จุดตามแนวผนังที่ควรเป็นเส้นตรง'
+  };
+  if (S.phone) tips = {
+    select: S.bandMode ? 'โหมดเลือกกรอบ: ลากบนแปลนเพื่อเลือกหลายจุด' : '', pan: 'โหมดเลื่อนแปลน (ลากนิ้ว)', place: 'แตะบนแปลนเพื่อวาง',
+    measure: 'วัดระยะ: แตะ 2 จุด', calibrate: 'ตั้งสเกล: แตะ 2 จุดที่รู้ระยะจริง', level: 'ปรับแนว: แตะ 2 จุดตามแนวผนัง'
+  };
+  var tip = tips[S.tool] || '';
+  if (S.tool === 'place' && S.placeType) { var t = typeById(S.placeType); tip = S.phone ? 'วาง: ' + (t ? t.name : '') + ' – แตะบนแปลน' : 'วาง: ' + (t ? t.name : '') + ' – คลิกบนแปลน • Esc เพื่อออก'; }
+  var hk = tip + '|' + (F ? F.id : '') + '|' + S.sel.size + '|' + (S.phone ? 'p' : '') + (S.bandMode ? 'b' : '') + '|' + (S.focusType || '') + '|' + (document.body.classList.contains('ui-no-hints') ? 'h' : '');
+  if (!hud.dataset.tip || hud.dataset.tip !== hk) {
+    hud.dataset.tip = hk;
+    hud.innerHTML = '';
+    if (tip) hud.appendChild(h('span', { class: 'chip tip', text: tip }));
+    if (S.focusType) { var ftt = typeById(S.focusType); hud.appendChild(h('button', { type: 'button', class: 'chip act', onclick: function () { FP.clearFocus(); } }, h('span', { text: (S.phone ? 'กรอง: ' : 'แสดงเฉพาะ: ') + (ftt ? ftt.name : '') }), h('b', { text: S.phone ? '✕' : 'ล้าง ✕' }))); }
+    if (S.phone && S.tool !== 'select') hud.appendChild(h('button', { type: 'button', class: 'chip act', onclick: function () { S.bandMode = false; setTool('select'); } }, S.phone ? 'ยกเลิก ✕' : 'เสร็จ / ยกเลิก'));
+  }
+}
+
+/* ------------------------------------------------------------ polling */
+function sig(arr) { return arr.map(function (m) { return m.id + '@' + m.updatedAt + ':' + m.x + ',' + m.y; }).join('|'); }
+function pollOnce(force) {
+  if (!force && (document.hidden || hasPending() || drag || Date.now() - S.lastEdit < 5000)) return Promise.resolve(false);
+  return api('api_getMarkers').then(function (list) {
+    if (!force && (hasPending() || drag)) return false;
+    var local = S.markers.map(function (m) { return m.id + '@' + m.updatedAt + ':' + m.x + ',' + m.y; }).join('|');
+    // เปรียบเทียบเฉพาะ id+พิกัด+เวลาที่ server ให้ (ของเรามีเวลาเดิมจนกว่าจะ refresh)
+    if (sig(list) === local && !force) return false;
+    S.markers = list; reindex();
+    S.sel.forEach(function (id) { if (!S.byId.has(id)) S.sel.delete(id); });
+    emit('markers'); emit('selection'); paintSoon();
+    return true;
+  }).catch(function () { return false; });
+}
+var pollTimer = null;
+function startPolling() {
+  clearInterval(pollTimer);
+  var sec = parseInt(S.cfg.refreshSeconds, 10);
+  if (sec > 0) pollTimer = setInterval(function () { pollOnce(false); }, Math.max(20, sec) * 1000);
+}
+
+/* ---------------------------------------------------------------- boot */
+function applyRoleClasses() {
+  var b = document.body;
+  b.classList.toggle('share', isShare());
+  b.classList.toggle('viewer', !canEdit());
+  b.classList.toggle('admin', isAdmin());
+  b.classList.toggle('real-admin', isRealAdmin());
+  b.classList.toggle('as-viewer', isViewing());
+  b.classList.toggle('no-sum', !perm('summary'));
+  b.classList.toggle('no-exp', isShare() && !perm('exportImg'));
+}
+/** สลับโหมดแก้ไข ⇄ ผู้เข้าชม (เฉพาะ admin) – บันทึกค่าต่อเครื่อง */
+function setViewAs(m) {
+  m = m === 'view' ? 'view' : 'edit';
+  if (!isRealAdmin() || S.viewAs === m) return Promise.resolve();
+  function go() {
+    S.viewAs = m; if (window.FPStore) window.FPStore.set('fp_viewas', m);
+    S.sel = new Set(); S.focusType = ''; S.bandMode = false; S.hover = null;
+    if (S.tool !== 'select') setTool('select');
+    applyRoleClasses(); emit('role'); emit('selection'); emit('history'); updateHud(); paintSoon();
+    toast(m === 'view' ? 'โหมดผู้เข้าชม – ดูอย่างเดียว' : 'โหมดแก้ไข', 'ok');
+  }
+  if (hasPending()) { toast('กำลังบันทึกการแก้ไขก่อนสลับโหมด…'); return flush().then(go); }
+  go(); return Promise.resolve();
+}
+FP.setViewAs = setViewAs;
+
+/** ธีม: จำต่อเครื่อง (localStorage + คุกกี้) และสำรองตามบัญชีบนเซิร์ฟเวอร์ไว้ใช้กับเครื่องใหม่ */
+function setTheme(t, fromServer) {
+  t = t === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  if (window.FPStore) window.FPStore.set('fp_theme', t);
+  var m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t === 'light' ? '#f3f1ec' : '#0b0c10');
+  if (!fromServer && S.user && S.user.id && !S.user.share && AUTH.token) { callApi(true, 'api_setPref', ['theme', t]).catch(function () { }); }
+  emit('theme');
+}
+FP.setTheme = setTheme;
+FP.theme = function () { return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; };
+
+function applyBootstrap(d) {
+  S.user = d.user;
+  // เครื่องนี้ยังไม่เคยเลือกธีม (เครื่องใหม่/ล้างข้อมูล) → ใช้ค่าที่บัญชีนี้เลือกไว้ล่าสุด
+  try { if (d.prefs && (d.prefs.theme === 'light' || d.prefs.theme === 'dark') && !(window.FPStore && window.FPStore.get('fp_theme'))) setTheme(d.prefs.theme, true); } catch (e) { } S.cfg = d.cfg || {}; S.floors = d.floors; S.cats = d.cats; S.types = d.types; S.markers = d.markers; S.webAppUrl = d.webAppUrl || '';
+  applyRoleClasses();
+  reindex();
+  (window.BUILTIN_ICONS || []).forEach(function (ic) { registerIcon(ic, true); });
+  (d.icons || []).forEach(function (ic) { registerIcon(ic, false); });
+}
+
+function boot() {
+  stage = $('#stage'); cv = $('#cv'); ctx = cv.getContext('2d');
+  // ไอคอนปุ่ม
+  var ib = { btnLeft: 'menu', btnRight: 'layers', floorPrev: 'left', floorNext: 'right', btnUndo: 'undo', btnRedo: 'redo', zoomOut: 'zout', zoomIn: 'zin', zoomFit: 'fit', btnSettings: 'settings', btnHelp: 'help', optGridCfg: 'grid' };
+  Object.keys(ib).forEach(function (id) { var b = $('#' + id); if (b) b.appendChild(ico(ib[id])); });
+  $('#btnRefresh').append(ico('refresh'), h('span', { class: 'hide-md', text: 'รีเฟรช' }));
+  $('#btnSummary').append(ico('chart'), h('span', { class: 'hide-narrow', text: 'สรุป' }));
+  $('#btnExport').append(ico('download'), h('span', { class: 'hide-narrow', text: 'ส่งออก' }));
+
+  new ResizeObserver(resizeCanvas).observe(stage);
+  resizeCanvas();
+  cv.addEventListener('pointerdown', onDown);
+  cv.addEventListener('pointermove', onMove);
+  cv.addEventListener('pointerup', onUp);
+  cv.addEventListener('pointercancel', onUp);
+  cv.addEventListener('dblclick', function (e) { var p = evPos(e), hit = hitTest(p.x, p.y); if (hit && FP.openDetail) { S.sel = new Set([hit.id]); emit('selection'); paintSoon(); FP.openDetail(hit.id); } });
+  cv.addEventListener('pointerleave', function () { S.hover = null; if (S.tool === 'place') paintSoon(); });
+  cv.addEventListener('wheel', onWheel, { passive: false });
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('keyup', onKeyUp);
+
+  $('#floorPrev').onclick = function () { stepFloor(-1); };
+  $('#floorNext').onclick = function () { stepFloor(1); };
+  $('#floorSelect').onchange = function (e) { setFloor(e.target.value); };
+  $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
+  $('#zoomIn').onclick = function () { zoomAt(1.25); }; $('#zoomOut').onclick = function () { zoomAt(0.8); }; $('#zoomFit').onclick = fitView;
+  $('#labelMode').onchange = function (e) { S.opts.labelMode = e.target.value; try { localStorage.setItem('fp_labelmode', e.target.value); } catch (er) { } paintSoon(); };
+  function toggleBtn(id, key, after) { var b = $(id); b.onclick = function () { S.opts[key] = !S.opts[key]; b.classList.toggle('on', S.opts[key]); if (after) after(); paintSoon(); }; b.classList.toggle('on', !!S.opts[key]); }
+  toggleBtn('#optPlate', 'plate', function () { try { localStorage.setItem('fp_plate', S.opts.plate ? '1' : '0'); } catch (e) { } });
+  toggleBtn('#optCover', 'coverage', function () { var F = curFloor(); if (S.opts.coverage && F && !(F.mPerUnit > 0)) toast('ยังไม่ได้ตั้งสเกลของชั้นนี้ – ไปที่แท็บ "แปลนชั้นนี้" > ตั้งสเกล', 'err', 4000); });
+  toggleBtn('#optGrid', 'grid', function () { try { localStorage.setItem('fp_gridon', S.opts.grid ? '1' : '0'); } catch (e) { } });
+  var gc = $('#optGridCfg'); if (gc) gc.onclick = function (e) { e.stopPropagation(); if (FP.openGridPopover) FP.openGridPopover(gc); };
+  $('#btnLeft').onclick = function () { $('#left').classList.toggle('open'); $('#right').classList.remove('open'); };
+  $('#btnRight').onclick = function () { $('#right').classList.toggle('open'); $('#left').classList.remove('open'); };
+  stage.addEventListener('pointerdown', function (e) { if (S.phone) return; $('#left').classList.remove('open'); $('#right').classList.remove('open'); });
+  on('history', function () { $('#btnUndo').disabled = !S.undo.length; $('#btnRedo').disabled = !S.redo.length; });
+  $('#btnUndo').disabled = true; $('#btnRedo').disabled = true;
+  try { var lm = localStorage.getItem('fp_labelmode'); if (lm) { S.opts.labelMode = lm; $('#labelMode').value = lm; } } catch (e) { }
+
+  try {
+    var gp = JSON.parse(localStorage.getItem('fp_grid') || 'null');
+    if (gp) ['gridStep', 'gridSnap', 'gridLines', 'gridMajor', 'gridColor', 'gridAlpha'].forEach(function (k) { if (gp[k] !== undefined) S.opts[k] = gp[k]; });
+    var pl = localStorage.getItem('fp_plate'); if (pl !== null) S.opts.plate = pl === '1';
+    S.opts.grid = localStorage.getItem('fp_gridon') === '1';
+    $('#optPlate').classList.toggle('on', !!S.opts.plate); $('#optGrid').classList.toggle('on', !!S.opts.grid);
+  } catch (e) { }
+
+  startSession().catch(function (e) {
+    $('#loading').hidden = false; $('#loading').innerHTML = '';
+    $('#loading').appendChild(h('div', { style: { maxWidth: '480px', textAlign: 'center', padding: '20px' } },
+      h('h3', { text: 'เริ่มต้นไม่สำเร็จ' }), h('p', { text: e.message }),
+      h('p', { class: 'muted small', text: 'ตรวจสอบว่ารัน setupAll() ใน Setup.gs แล้ว และ Deploy เป็น Web app เวอร์ชันล่าสุด (Who has access: Anyone)' })));
+  });
+}
+
+function finishBoot(d) {
+  applyBootstrap(d);
+  document.title = S.cfg.appTitle || 'Fire Safety Plan Manager';
+  $('#appTitle').textContent = S.cfg.appTitle || 'Fire Plan';
+  FP.initUI();
+  if (FP.renderUserChip) FP.renderUserChip();
+  if (FP.initMobile) FP.initMobile();
+  startPolling();
+  var last = null; try { last = localStorage.getItem('fp_last_floor'); } catch (e) { }
+  var vf = visibleFloors();
+  var start = vf.find(function (f) { return f.id === last; }) || vf[0] || S.floors[0];
+  $('#loading').hidden = true;
+  if (start) return setFloor(start.id);
+  emit('floor'); paintSoon();
+}
+
+/** เริ่มเซสชัน: ลิงก์ผู้ชม (?s=) → ใช้โทเค็นลิงก์ | มีโทเค็นล็อกอินเก็บไว้ → ใช้ต่อ | ไม่มี → หน้าล็อกอิน */
+function bootstrapOnce() { return callApi(true, 'api_bootstrap', []); }
+function startSession() {
+  if (window.SHARE_TOKEN) {
+    AUTH.token = window.SHARE_TOKEN; AUTH.share = true;
+    return bootstrapOnce().catch(function (e) {
+      if (e.code === 'SHARE_INVALID' || e.code === 'SHARE_EXPIRED') return new Promise(function () { });   // หน้าข้อความแสดงโดย onShareError
+      throw e;
+    }).then(finishBoot);
+  }
+  function viaLogin() { return FP.login().then(bootstrapOnce); }
+  var tk = loadStoredToken(), p;
+  if (tk) {
+    AUTH.token = tk;
+    p = bootstrapOnce().catch(function (e) {
+      if (e.code === 'AUTH') { AUTH.token = ''; clearStoredToken(); return viaLogin(); }
+      if (e.code === 'MUSTCHANGE') return FP.forceChangePassword().then(bootstrapOnce);
+      throw e;
+    });
+  } else p = viaLogin();
+  return p.then(finishBoot);
+}
+
+/* --------------------------------------------------------------- exports */
+Object.assign(FP, {
+  $: $, $$: $$, h: h, ico: ico, esc: esc, clamp: clamp, clone: clone, uid: uid, debounce: debounce, nextFrame: nextFrame, sleep: sleep,
+  ICON_PATHS: ICON_PATHS, on: on, emit: emit, toast: toast, api: api, canEdit: canEdit, isAdmin: isAdmin, isRealAdmin: isRealAdmin, isViewing: isViewing, isShare: isShare, perm: perm,
+  AUTH: AUTH, apiLogin: apiLogin, saveToken: saveToken, clearStoredToken: clearStoredToken, applyRoleClasses: applyRoleClasses, snapStep: snapStep, hexRgba: hexRgba, frameColor: frameColor, frameHidden: frameHidden,
+  curFloor: curFloor, typeById: typeById, catById: catById, markersOf: markersOf, typeSize: typeSize, iconOf: iconOf,
+  ICONS: ICONS, registerIcon: registerIcon, setFloor: setFloor, stepFloor: stepFloor, visibleFloors: visibleFloors,
+  commit: commit, undo: undo, redo: redo, patchMarkers: patchMarkers, deleteSelected: deleteSelected, duplicateSelected: duplicateSelected,
+  alignSelected: alignSelected, transformAll: transformAll, flush: flush, hasPending: hasPending, pollOnce: pollOnce, startPolling: startPolling,
+  applyBootstrap: applyBootstrap, reindex: reindex, loadImage: loadImage, getPlanImage: getPlanImage, IMG_CACHE: IMG_CACHE, idb: idb,
+  getG: G, getView: function () { return S.view; }, getCanvasSize: function () { return { w: cw, h: ch }; },
+  panBy: panBy, afterView: afterView, setSave: setSave, boot: boot, newMarker: newMarker, roundRect: roundRect, markDirty: markDirty, afterChange: afterChange
+});
+})();
+</script>

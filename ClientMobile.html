@@ -1,0 +1,346 @@
+<script>
+/* =====================================================================
+ *  ClientMobile – โหมดโทรศัพท์
+ *   • โหมด: อัตโนมัติ (จอแคบ) / เปิด / ปิด  (เก็บใน localStorage 'fp_phone')
+ *   • แถบบนกระชับ + แถบเมนูล่าง + แผงข้อมูลแบบ bottom sheet
+ *   • ปุ่มลอย: ซูม / เลิกทำ-ทำซ้ำ / เลือกหลายจุดด้วยกรอบ
+ *   • เมนู "เพิ่มเติม" รวมปุ่มที่ไม่มีที่บนแถบบน
+ * ===================================================================*/
+(function () {
+'use strict';
+var FP = window.FP;
+var S = FP.S, $ = FP.$, $$ = FP.$$, h = FP.h, ico = FP.ico, toast = FP.toast;
+
+Object.assign(FP.ICON_PATHS, {
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  sheetbox: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18"/>',
+  marquee: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M10 12h4M12 10v4"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  eyeoff: '<path d="M3 3l18 18"/><path d="M10.6 6.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7c1.8 0 3.4-.5 4.8-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  tools: '<path d="m14.7 6.3 3 3-8.4 8.4-4.3 1.3 1.3-4.3z"/><path d="m13 8 3 3"/>'
+});
+
+var MODE_KEY = 'fp_phone';          // auto | on | off
+var mode = 'auto', active = false, moved = [], nav = null, fab = null, more = null, moreBack = null;
+var mq = window.matchMedia ? window.matchMedia('(max-width: 820px)') : null;
+var mqLand = window.matchMedia ? window.matchMedia('(max-height: 520px) and (pointer: coarse)') : null;
+
+function readMode() { try { var v = localStorage.getItem(MODE_KEY); if (v === 'on' || v === 'off') return v; } catch (e) { } return 'auto'; }
+function wantPhone() { if (mode === 'on') return true; if (mode === 'off') return false; return !!((mq && mq.matches) || (mqLand && mqLand.matches)); }
+FP.isPhone = function () { return active; };
+FP.phoneMode = function () { return mode; };
+FP.setPhoneMode = function (m) {
+  mode = (m === 'on' || m === 'off') ? m : 'auto';
+  try { localStorage.setItem(MODE_KEY, mode); } catch (e) { }
+  apply();
+};
+
+/* ---------------------------------------------------------- sheets */
+function sheetOf(side) { return $(side === 'left' ? '#left' : '#right'); }
+function openSheet(side, tab) {
+  var other = sheetOf(side === 'left' ? 'right' : 'left'); other.classList.remove('open');
+  if (tab) { var b = $((side === 'left' ? '#left' : '#right') + ' .tabs button[data-tab="' + tab + '"]'); if (b && !b.classList.contains('on')) b.click(); }
+  sheetOf(side).classList.add('open');
+}
+function closeSheets() {
+  $('#left').classList.remove('open'); $('#right').classList.remove('open');
+}
+FP.closeSheets = closeSheets;
+function sheetState() {
+  var l = $('#left').classList.contains('open'), r = $('#right').classList.contains('open');
+  var lt = $('#left .tabs button.on'), rt = $('#right .tabs button.on');
+  return { l: l, r: r, lt: lt ? lt.dataset.tab : '', rt: rt ? rt.dataset.tab : '' };
+}
+function toggleSheet(side, tab) {
+  var st = sheetState();
+  if (side === 'left' && st.l && st.lt === tab) return closeSheets();
+  if (side === 'right' && st.r && st.rt === tab) return closeSheets();
+  openSheet(side, tab);
+}
+
+/* ---------------------------------------------------------- nav bar */
+function navBtn(key, icon, label, fn) {
+  var b = h('button', { type: 'button', class: 'nv', dataset: { k: key }, onclick: fn }, ico(icon), h('span', { text: label }));
+  return b;
+}
+function buildNav() {
+  nav = h('nav', { id: 'phoneNav', 'aria-label': 'เมนูหลัก' });
+  var edit = FP.canEdit();
+  nav.appendChild(navBtn('tools', edit ? 'tools' : 'layers', edit ? 'อุปกรณ์' : 'ชนิด', function () { toggleSheet('left', 'tools'); }));
+  if (edit) nav.appendChild(navBtn('floors', 'layers', 'ชั้น', function () { toggleSheet('left', 'floors'); }));
+  nav.appendChild(navBtn('props', 'info', edit ? 'คุณสมบัติ' : 'รายละเอียด', function () { toggleSheet('right', 'props'); }));
+  if (FP.perm('summary')) nav.appendChild(navBtn('sum', 'chart', 'สรุป', function () { toggleSheet('right', 'sum'); }));
+  nav.appendChild(navBtn('more', 'more', 'เพิ่มเติม', function () { openMore(); }));
+  document.body.appendChild(nav);
+}
+function syncNav() {
+  if (!nav) return;
+  var st = sheetState();
+  $$('.nv', nav).forEach(function (b) {
+    var k = b.dataset.k, on = false;
+    if (k === 'tools') on = st.l && st.lt === 'tools'; else if (k === 'floors') on = st.l && st.lt === 'floors';
+    else if (k === 'props') on = st.r && st.rt === 'props'; else if (k === 'sum') on = st.r && st.rt === 'sum';
+    b.classList.toggle('on', !!on);
+  });
+}
+
+/* ---------------------------------------------------------- floating controls */
+/* ---------------------------------------------------------- ตั้งค่าปุ่ม/ข้อความบนหน้าจอ (ซ่อนได้) */
+var UI_KEY = 'fp_phone_ui';
+var ui = { zoom: true, undo: true, band: true, hints: true, nav: true, all: false };
+function loadUI() { try { var j = JSON.parse(localStorage.getItem(UI_KEY) || 'null'); if (j && typeof j === 'object') Object.keys(ui).forEach(function (k) { if (typeof j[k] === 'boolean') ui[k] = j[k]; }); } catch (e) { } }
+function saveUI() { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) { } }
+function applyUI() {
+  var b = document.body.classList;
+  b.toggle('ui-no-zoom', !ui.zoom); b.toggle('ui-no-undo', !ui.undo); b.toggle('ui-no-band', !ui.band);
+  b.toggle('ui-no-hints', !ui.hints); b.toggle('ui-no-nav', !ui.nav); b.toggle('ui-all', !!ui.all);
+  if ((!ui.band || ui.all) && S.bandMode) { S.bandMode = false; var bb = $('#fbBand'); if (bb) bb.classList.remove('on'); }
+  var ov = $('#ovToggle'); if (ov) { ov.classList.toggle('off', !!ui.all); ov.setAttribute('aria-pressed', ui.all ? 'true' : 'false'); ov.title = ui.all ? 'แสดงปุ่มทั้งหมด' : 'ซ่อนปุ่มทั้งหมด'; ov.innerHTML = ''; ov.appendChild(ico(ui.all ? 'eyeoff' : 'eye')); }
+  var hud = $('#hud'); if (hud) { delete hud.dataset.tip; }
+  FP.emit('tool'); updateSelChip(); FP.paint();
+  setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 30);
+}
+function setUI(k, v) { ui[k] = !!v; saveUI(); applyUI(); }
+function tgl(label, key, only) {
+  var cb = h('input', { type: 'checkbox', checked: !!ui[key], onchange: function () { setUI(key, cb.checked); } });
+  return h('label', { class: 'tgl' + (only ? ' ' + only : '') }, h('span', { text: label }), cb, h('i', { class: 'knob' }));
+}
+
+function buildFab() {
+  fab = h('div', { id: 'phoneFab' });
+  var z = h('div', { class: 'fabcol fab-zoom' },
+    h('button', { type: 'button', class: 'fb', 'aria-label': 'ขยาย', onclick: function () { FP.zoomAt(1.5); } }, ico('zin')),
+    h('button', { type: 'button', class: 'fb', 'aria-label': 'ย่อ', onclick: function () { FP.zoomAt(1 / 1.5); } }, ico('zout')),
+    h('button', { type: 'button', class: 'fb', 'aria-label': 'พอดีหน้าจอ', onclick: function () { FP.fitView(); } }, ico('fit')));
+  var band = h('button', { type: 'button', class: 'fb', id: 'fbBand', 'aria-label': 'เลือกหลายจุดด้วยกรอบ', onclick: function () {
+    S.bandMode = !S.bandMode; S.bandAdd = false; band.classList.toggle('on', S.bandMode);
+    toast(S.bandMode ? 'โหมดเลือกกรอบ: ลากบนแปลนเพื่อเลือกหลายจุด (กดปุ่มอีกครั้งเพื่อกลับ)' : 'กลับโหมดเลื่อนแปลน', 'ok', 2600);
+  } }, ico('marquee'));
+  z.insertBefore(band, z.firstChild);
+  var u = h('div', { class: 'fabcol fab-undo only-edit' },
+    h('button', { type: 'button', class: 'fb', id: 'fbUndo', 'aria-label': 'เลิกทำ', onclick: function () { FP.undo(); } }, ico('undo')),
+    h('button', { type: 'button', class: 'fb', id: 'fbRedo', 'aria-label': 'ทำซ้ำ', onclick: function () { FP.redo(); } }, ico('redo')));
+  fab.appendChild(u); fab.appendChild(z);
+  var ov = h('button', { type: 'button', id: 'ovToggle', 'aria-label': 'ซ่อน/แสดงปุ่มทั้งหมด', onclick: function () { setUI('all', !ui.all); } }, ico('eye'));
+  fab.appendChild(ov);
+  $('#stage').appendChild(fab);
+  syncUndo();
+}
+function syncUndo() {
+  var a = $('#fbUndo'), b = $('#fbRedo');
+  if (a) a.disabled = !S.undo.length; if (b) b.disabled = !S.redo.length;
+}
+
+/* ---------------------------------------------------------- selection chip (editor) */
+function updateSelChip() {
+  var hud = $('#hud'); if (!hud) return;
+  var old = $('#selChip'); if (old) old.remove();
+  if (!active || !S.sel.size || document.body.classList.contains('sheet-open')) return;
+  var n = S.sel.size, label = 'เลือกอยู่ ' + n + ' รายการ';
+  if (n === 1) { var m = S.byId.get(Array.from(S.sel)[0]); var t = m ? FP.typeById(m.typeId) : null; label = (m && m.code ? m.code + ' · ' : '') + (t ? t.name : 'อุปกรณ์'); }
+  var chip = h('button', { type: 'button', id: 'selChip', class: 'chip act', onclick: function () { openSheet('right', 'props'); } }, h('span', { text: label }), h('b', { text: FP.canEdit() ? 'แก้ไข ›' : 'รายละเอียด ›' }));
+  hud.appendChild(chip);
+}
+
+/* ---------------------------------------------------------- bring selection above the sheet */
+function revealSelection() {
+  if (!active || !S.sel.size) return;
+  var F = FP.curFloor(), g = FP.getG(); if (!F || !g) return;
+  var sz = FP.getCanvasSize();
+  var open = $('#right.open') || $('#left.open');
+  var sheetH = open ? open.offsetHeight : 0;
+  var visH = sz.h - sheetH;                       // ส่วนของแปลนที่ไม่ถูกแผงบัง
+  var ys = [], xs = [];
+  var dm = {}; FP.displayMarkers(F.id).forEach(function (x) { dm[x.id] = x; });
+  S.sel.forEach(function (id) { var m = dm[id] || S.byId.get(id); if (!m) return; var b = FP.markerBox(m, g, S.view, F); ys.push(b.cy); xs.push(b.cx); });
+  if (!ys.length) return;
+  var cy = ys.reduce(function (a, b) { return a + b; }, 0) / ys.length, cx = xs.reduce(function (a, b) { return a + b; }, 0) / xs.length;
+  var dx = 0, dy = 0;
+  if (cy > visH - 40 || cy < 40) dy = Math.max(60, visH / 2) - cy;
+  if (cx < 30 || cx > sz.w - 30) dx = sz.w / 2 - cx;
+  if (dx || dy) FP.panBy(dx, dy);
+}
+
+/* ---------------------------------------------------------- "more" menu */
+var MOVE_IDS = ['#grpDisplay', '#btnRefresh', '#btnSummary', '#btnExport', '#btnSettings', '#btnHelp', '#saveState'];
+function openMore() {
+  closeSheets();
+  if (more) return;
+  moreBack = h('div', { class: 'sheet-back', onclick: closeMore });
+  more = h('div', { id: 'moreSheet', role: 'dialog', 'aria-label': 'เมนูเพิ่มเติม' });
+  var head = h('div', { class: 'sh-head' }, h('b', { text: 'เพิ่มเติม' }), h('button', { class: 'btn icon', 'aria-label': 'ปิด', onclick: closeMore }, ico('x')));
+  var body = h('div', { class: 'more-body' });
+  // ผู้ใช้
+  var u = S.user || {}, name = u.name || u.email || '';
+  var uc = h('div', { class: 'more-user' }, h('span', { class: 'av', text: u.share ? '👁' : (name.trim().charAt(0) || '?').toUpperCase() }),
+    h('div', null, h('b', { text: u.share ? (name || 'ผู้ชม') : (name || '-') }), h('div', { class: 'muted small', text: u.share ? 'โหมดผู้ชม (อ่านอย่างเดียว)' : ({ admin: 'ผู้ดูแล', editor: 'ผู้แก้ไข', viewer: 'ผู้ชม' }[u.role] || u.role || '') })));
+  body.appendChild(uc);
+  if (FP.isRealAdmin()) body.appendChild(h('div', { class: 'more-sec' }, h('h4', { text: 'โหมดการใช้งาน (ผู้ดูแล)' }), FP.modeSwitch('', closeMore)));
+  // แสดงผล (ย้ายองค์ประกอบจริงมาไว้ที่นี่ชั่วคราว)
+  var disp = h('div', { class: 'more-sec', id: 'moreDisp' }, h('h4', { text: 'การแสดงผลบนแปลน' }));
+  body.appendChild(disp);
+  var acts = h('div', { class: 'more-sec', id: 'moreActs' }, h('h4', { text: 'เครื่องมือ' }));
+  body.appendChild(acts);
+  var prefs = h('div', { class: 'more-sec' }, h('h4', { text: 'ตั้งค่าการใช้งาน' }));
+  var seg = h('div', { class: 'seg' });
+  [['auto', 'อัตโนมัติ'], ['on', 'โหมดโทรศัพท์'], ['off', 'โหมดเดสก์ท็อป']].forEach(function (p) {
+    seg.appendChild(h('button', { type: 'button', class: mode === p[0] ? 'on' : '', onclick: function () { FP.setPhoneMode(p[0]); closeMore(); } }, p[1]));
+  });
+  var vis = h('div', { class: 'more-sec' }, h('h4', { text: 'ปุ่มและข้อความบนหน้าจอ (ซ่อนได้)' }),
+    h('div', { class: 'tgls' }, tgl('ปุ่มซูม (+ / − / พอดีจอ)', 'zoom'), tgl('ปุ่มเลิกทำ / ทำซ้ำ', 'undo', 'only-edit'), tgl('ปุ่มเลือกหลายจุดด้วยกรอบ', 'band'),
+      tgl('ข้อความบอกโหมด / คำแนะนำ', 'hints'), tgl('แถบเมนูด้านล่าง', 'nav')),
+    h('button', { class: 'btn wide', onclick: function () { closeMore(); setUI('all', !ui.all); } }, ico(ui.all ? 'eye' : 'eyeoff'), ui.all ? 'แสดงปุ่มทั้งหมด' : 'ซ่อนปุ่มทั้งหมด (แตะไอคอนตาที่มุมขวาบนของแปลนเพื่อเรียกกลับ)'));
+  body.insertBefore(vis, disp);
+  prefs.appendChild(h('div', { class: 'lbl small muted', text: 'รูปแบบหน้าจอ' })); prefs.appendChild(seg);
+  prefs.appendChild(h('button', { class: 'btn wide', onclick: function () { closeMore(); FP.toggleTheme(); } }, ico('palette'), FP.theme() === 'dark' ? 'ใช้ธีมสว่าง' : 'ใช้ธีมมืด'));
+  if (!u.share) {
+    prefs.appendChild(h('button', { class: 'btn wide', onclick: function () { closeMore(); FP.changePasswordDialog({}); } }, ico('key'), 'เปลี่ยนรหัสผ่าน'));
+    prefs.appendChild(h('button', { class: 'btn wide', onclick: function () { closeMore(); FP.logout(); } }, ico('logout'), 'ออกจากระบบ'));
+  }
+  body.appendChild(prefs);
+  body.appendChild(h('div', { class: 'hse-line' }, h('i'), 'Health, Safety & Environmental'));
+  more.appendChild(head); more.appendChild(body);
+  document.body.appendChild(moreBack); document.body.appendChild(more);
+  // ย้ายปุ่มจริง
+  var d = $('#grpDisplay'); if (d) { disp.appendChild(d); }
+  addLbl('#btnSettings', 'ตั้งค่า · ผู้ใช้ · ลิงก์ผู้ชม'); addLbl('#btnHelp', 'วิธีใช้');
+  ['#saveState', '#btnSummary', '#btnExport', '#btnRefresh', '#btnSettings', '#btnHelp'].forEach(function (sel) { var el = $(sel); if (el) { acts.appendChild(el); if (sel !== '#saveState') el.addEventListener('click', closeMoreSoon); } });
+  document.body.classList.add('more-open');
+  requestAnimationFrame(function () { more.classList.add('in'); moreBack.classList.add('in'); });
+}
+function addLbl(sel, text) { var el = $(sel); if (el && !el.querySelector('.mlbl')) el.appendChild(h('span', { class: 'mlbl', text: text })); }
+function restoreMoved() {
+  $$('.mlbl').forEach(function (e) { e.remove(); });
+  // คืนปุ่มกลับตำแหน่งเดิมบนแถบบน
+  moved.forEach(function (it) { if (it.ph && it.ph.parentNode && it.el) it.ph.parentNode.insertBefore(it.el, it.ph); });
+}
+function closeMoreSoon() { setTimeout(closeMore, 0); }
+function closeMore() {
+  if (!more) return;
+  ['#btnSummary', '#btnExport', '#btnRefresh', '#btnSettings', '#btnHelp'].forEach(function (sel) { var el = $(sel); if (el) el.removeEventListener('click', closeMoreSoon); });
+  restoreMoved();
+  more.remove(); moreBack.remove(); more = null; moreBack = null;
+  document.body.classList.remove('more-open');
+}
+
+/* ---------------------------------------------------------- DOM relocation (topbar ↔ more) */
+function prepareMoves() {
+  if (moved.length) return;
+  // รวมกลุ่มตัวเลือกการแสดงผลให้มี id เดียว
+  var lm = $('#labelMode'), grp = lm && lm.closest('.tb-group');
+  if (grp) grp.id = 'grpDisplay';
+  MOVE_IDS.forEach(function (sel) {
+    var el = $(sel); if (!el) return;
+    var ph = document.createComment('ph:' + sel); el.parentNode.insertBefore(ph, el);
+    moved.push({ el: el, ph: ph });
+  });
+}
+
+/* ---------------------------------------------------------- apply / remove */
+var sheetObs = null;
+function syncSheets() {
+  var any = $('#left').classList.contains('open') || $('#right').classList.contains('open');
+  document.body.classList.toggle('sheet-open', any); syncNav(); updateSelChip();
+  var rt = $('#right.open .tabs button.on');
+  if (any && S.sel.size && rt && rt.dataset.tab === 'props') setTimeout(revealSelection, 280);
+}
+function decorateSheets() {
+  ['#left', '#right'].forEach(function (sel) {
+    var sh = $(sel); if (!sh || $('.grab', sh)) return;
+    var grab = h('div', { class: 'grab', 'aria-hidden': 'true' }, h('i'));
+    var y0 = null;
+    grab.addEventListener('pointerdown', function (e) { y0 = e.clientY; try { grab.setPointerCapture(e.pointerId); } catch (er) { } });
+    grab.addEventListener('pointermove', function (e) { if (y0 != null) sh.style.transform = 'translateY(' + Math.max(0, e.clientY - y0) + 'px)'; });
+    var end = function (e) { if (y0 == null) return; var dy = e.clientY - y0; y0 = null; sh.style.transform = ''; if (dy > 60) closeSheets(); };
+    grab.addEventListener('pointerup', end); grab.addEventListener('pointercancel', end);
+    sh.insertBefore(grab, sh.firstChild);
+    var x = h('button', { type: 'button', class: 'sh-close', 'aria-label': 'ปิดแผง', onclick: closeSheets }, ico('x'));
+    $('.tabs', sh).appendChild(x);
+  });
+}
+function undecorateSheets() { $$('#left .grab,#right .grab,#left .sh-close,#right .sh-close').forEach(function (e) { e.remove(); }); ['#left', '#right'].forEach(function (s2) { $(s2).style.transform = ''; }); }
+function enter() {
+  if (active) return;
+  prepareMoves(); decorateSheets();
+  sheetObs = new MutationObserver(syncSheets);
+  ['#left', '#right'].forEach(function (s2) { sheetObs.observe($(s2), { attributes: true, attributeFilter: ['class'] }); });
+  active = true; S.phone = true;
+  document.body.classList.add('phone');
+  buildNav(); buildFab(); applyUI();
+  // ซ่อนองค์ประกอบแถบบนที่ไม่ใช้ในจอเล็ก (CSS) และเพิ่มปุ่มเมนูเพิ่มเติมที่แถบบน
+  var tb = $('#topbar'); var mb = h('button', { type: 'button', class: 'btn icon', id: 'btnMoreTop', 'aria-label': 'เมนูเพิ่มเติม', onclick: openMore }, ico('more'));
+  tb.appendChild(mb);
+  closeSheets(); FP.emit('tool');
+  FP.paint(); setTimeout(function () { var s = $('#stage'); if (s) window.dispatchEvent(new Event('resize')); }, 30);
+  watchSave();
+}
+function leave() {
+  if (!active) return;
+  closeMore(); closeSheets();
+  if (sheetObs) { sheetObs.disconnect(); sheetObs = null; } undecorateSheets();
+  active = false; S.phone = false; S.bandMode = false;
+  document.body.classList.remove('phone', 'sheet-open');
+  if (nav) { nav.remove(); nav = null; }
+  if (fab) { fab.remove(); fab = null; }
+  var mb = $('#btnMoreTop'); if (mb) mb.remove();
+  var sc = $('#selChip'); if (sc) sc.remove();
+  FP.emit('tool');
+  if (saveObs) { saveObs.disconnect(); saveObs = null; }
+  FP.paint();
+}
+/** อยู่โหมดเดสก์ท็อปแต่จอแคบ → แสดงปุ่มลอยให้กลับโหมดโทรศัพท์ได้เสมอ (กันกลับไม่ได้) */
+var backPill = null;
+function updateBackPill() {
+  var need = !active && mode === 'off' && !!((mq && mq.matches) || (mqLand && mqLand.matches));
+  if (need && !backPill) {
+    backPill = h('button', { type: 'button', id: 'phoneBack', onclick: function () { FP.setPhoneMode('auto'); } }, ico('phone'), 'กลับโหมดโทรศัพท์');
+    document.body.appendChild(backPill);
+  } else if (!need && backPill) { backPill.remove(); backPill = null; }
+}
+function apply() { if (wantPhone()) enter(); else leave(); updateBackPill(); }
+
+/* ---------------------------------------------------------- save-state dot on the "more" button */
+var saveObs = null;
+function watchSave() {
+  var ss = $('#saveState'); if (!ss || saveObs) return;
+  var sync = function () { var mb = $('#btnMoreTop'); if (mb) { mb.classList.toggle('alert', ss.classList.contains('err')); mb.classList.toggle('busy', ss.classList.contains('busy')); } };
+  saveObs = new MutationObserver(sync); saveObs.observe(ss, { attributes: true, attributeFilter: ['class'] }); sync();
+}
+
+/* ---------------------------------------------------------- init */
+function init() {
+  mode = readMode(); loadUI();
+  var on = function () { if (mode === 'auto') apply(); else updateBackPill(); };
+  if (mq && mq.addEventListener) { mq.addEventListener('change', on); if (mqLand) mqLand.addEventListener('change', on); }
+  window.addEventListener('orientationchange', function () { setTimeout(on, 200); });
+  FP.on('history', syncUndo);
+  FP.on('selection', function () {
+    if (!active) return;
+    var viewer = !FP.canEdit();
+    if (!S.sel.size) {
+      // แตะพื้นที่ว่าง: ปิดแผงรายละเอียด
+      var st = sheetState(); if (st.r && st.rt === 'props') closeSheets();
+      updateSelChip(); return;
+    }
+    if (viewer) openSheet('right', 'props');
+    else { var st2 = sheetState(); if (st2.r && st2.rt === 'props') setTimeout(revealSelection, 60); }
+    updateSelChip();
+  });
+  FP.on('tool', function () {
+    if (!active) return;
+    // เลือกเครื่องมือที่ต้องแตะบนแปลน → เปิดแผงทิ้งให้เห็นแปลน
+    if (S.tool === 'place' || S.tool === 'measure' || S.tool === 'calibrate' || S.tool === 'level') closeSheets();
+  });
+  FP.on('structure', function () { if (active) { var n = nav; if (n) { n.remove(); nav = null; buildNav(); syncNav(); } } });
+  FP.on('role', function () { if (!active) return; closeMore(); closeSheets(); if (nav) { nav.remove(); nav = null; buildNav(); } syncNav(); syncUndo(); updateSelChip(); });
+  // updateSelChip ต้องทำงานหลัง HUD ถูกวาดใหม่
+  var hudMo = new MutationObserver(function () { if (active && S.sel.size && !$('#selChip') && !document.body.classList.contains('sheet-open')) updateSelChip(); });
+  var hud = $('#hud'); if (hud) hudMo.observe(hud, { childList: true });
+  apply();
+}
+
+// เรียกจาก finishBoot (หลังล็อกอิน/โหลดข้อมูล เพราะเมนูขึ้นกับสิทธิ์ผู้ใช้)
+var inited = false;
+FP.initMobile = function () { if (inited) return; inited = true; init(); };
+})();
+</script>

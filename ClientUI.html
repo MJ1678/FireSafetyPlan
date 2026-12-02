@@ -1,0 +1,713 @@
+<script>
+/* =====================================================================
+ *  ClientUI – side panels: tools, floors, properties, plan settings, summary
+ * ===================================================================*/
+(function () {
+'use strict';
+var FP = window.FP;
+var S = FP.S, $ = FP.$, $$ = FP.$$, h = FP.h, ico = FP.ico, esc = FP.esc, api = FP.api, toast = FP.toast, STATUS = FP.STATUS;
+var canEdit = FP.canEdit, isAdmin = FP.isAdmin;
+
+var UI = FP.UI = { lockProps: false };
+var collapsed = {};
+
+/* -------------------------------------------------- shared small helpers */
+function iconImg(typeOrIconId, cls) {
+  var id = typeof typeOrIconId === 'string' ? typeOrIconId : (typeOrIconId && typeOrIconId.iconId);
+  var ic = FP.ICONS.get(id);
+  return h('img', { src: ic ? ic.url : '', alt: '', class: cls || '', draggable: 'false' });
+}
+FP.iconImg = iconImg;
+
+function typeSelect(value, onchange, opts) {
+  opts = opts || {};
+  var sel = h('select', {});
+  if (opts.mixed) sel.appendChild(h('option', { value: '', text: '(ต่างกัน)' }));
+  S.cats.forEach(function (c) {
+    var og = h('optgroup', { label: c.name });
+    S.types.filter(function (t) { return t.category === c.id && (t.active || t.id === value); }).forEach(function (t) {
+      og.appendChild(h('option', { value: t.id, text: t.name }));
+    });
+    if (og.children.length) sel.appendChild(og);
+  });
+  sel.value = value || '';
+  sel.onchange = function () { if (sel.value) onchange(sel.value); };
+  return sel;
+}
+FP.typeSelect = typeSelect;
+
+function fmtDate(s) { return s || ''; }
+function todayStr() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function daysUntil(s) { if (!s) return null; var d = new Date(s + 'T00:00:00'); if (isNaN(d)) return null; var n = new Date(); n.setHours(0, 0, 0, 0); return Math.round((d - n) / 86400000); }
+
+/** ฟังก์ชันสรุป (ใช้ซ้ำใน dialogs)
+ *  total  = จำนวนรายการทั้งหมด = จุดติดตั้งบนแปลน + อุปกรณ์ภายในตู้ที่ผูกชนิดไว้ (เช่น ถังดับเพลิงในตู้ Fire Hose)
+ *  points = จำนวนจุดบนแปลน • inner = อุปกรณ์ภายในที่นับเพิ่ม (innerByType แยกตามชนิด) */
+FP.computeSummary = function (floorIds) {
+  var floors = S.floors.filter(function (f) { return !floorIds || floorIds.indexOf(f.id) >= 0; });
+  var rows = floors.map(function (f) {
+    var r = { floor: f, byType: {}, byCat: {}, byStatus: {}, innerByType: {}, total: 0, points: 0, inner: 0 };
+    FP.markersOf(f.id).forEach(function (m) {
+      var t = FP.typeById(m.typeId); var cat = t ? t.category : '?';
+      r.byType[m.typeId] = (r.byType[m.typeId] || 0) + 1; r.byCat[cat] = (r.byCat[cat] || 0) + 1;
+      r.byStatus[m.status || 'installed'] = (r.byStatus[m.status || 'installed'] || 0) + 1; r.total++; r.points++;
+      FP.innerItems(m).forEach(function (c) {
+        r.byType[c.typeId] = (r.byType[c.typeId] || 0) + c.qty; r.innerByType[c.typeId] = (r.innerByType[c.typeId] || 0) + c.qty;
+        r.byCat[c.cat] = (r.byCat[c.cat] || 0) + c.qty; r.total += c.qty; r.inner += c.qty;
+      });
+    });
+    return r;
+  });
+  var tot = { byType: {}, byCat: {}, byStatus: {}, innerByType: {}, total: 0, points: 0, inner: 0 };
+  rows.forEach(function (r) {
+    ['byType', 'byCat', 'byStatus', 'innerByType'].forEach(function (k) { Object.keys(r[k]).forEach(function (id) { tot[k][id] = (tot[k][id] || 0) + r[k][id]; }); });
+    tot.total += r.total; tot.points += r.points; tot.inner += r.inner;
+  });
+  return { rows: rows, tot: tot };
+};
+/** อุปกรณ์ภายในของจุดหนึ่งที่ผูกชนิดไว้ (นับรวมในสรุป): [{typeId, cat, qty}] */
+FP.innerItems = function (m) {
+  var out = [];
+  FP.effectiveContents(m).list.forEach(function (c) {
+    var ct = c.typeId ? FP.typeById(c.typeId) : null, q = Math.round(+c.qty || 0);
+    if (ct && q > 0) out.push({ typeId: ct.id, cat: ct.category, qty: q });
+  });
+  return out;
+};
+/** ผู้ชม: แสดงเฉพาะชนิดที่เลือก (ซ่อนชนิดอื่น) · '' = แสดงทั้งหมด */
+FP.setFocus = function (typeId) {
+  S.focusType = typeId || '';
+  var F = FP.curFloor();
+  if (F && S.sel.size) {   // ตัดรายการที่ถูกซ่อนออกจากการเลือก
+    var vis = new Set(FP.displayMarkers(F.id).map(function (m) { return m.id; })), ns = new Set();
+    S.sel.forEach(function (id) { if (vis.has(id)) ns.add(id); });
+    if (ns.size !== S.sel.size) { S.sel = ns; FP.emit('selection'); }
+  }
+  renderTools(); FP.paint();
+};
+FP.clearFocus = function () { FP.setFocus(''); };
+FP.markersWithType = function (floorId, typeId) {
+  return FP.markersOf(floorId).filter(function (m) { return m.typeId === typeId || FP.innerItems(m).some(function (c) { return c.typeId === typeId; }); });
+};
+
+/* --------------------------------------------------------------- init */
+FP.initUI = function () {
+  // tabs
+  function tabs(rootSel, panes) {
+    $$(rootSel + ' .tabs button').forEach(function (b) {
+      b.onclick = function () {
+        $$(rootSel + ' .tabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        Object.keys(panes).forEach(function (k) { $(panes[k]).hidden = (k !== b.dataset.tab); });
+        if (b.dataset.tab === 'sum') renderSummary();
+        if (b.dataset.tab === 'plan') renderPlanPane();
+      };
+    });
+  }
+  tabs('#left', { tools: '#paneTools', floors: '#paneFloors' });
+  tabs('#right', { props: '#paneProps', plan: '#panePlan', sum: '#paneSum' });
+  var pt = $('#right .tabs button[data-tab="props"]'); if (pt) pt.textContent = canEdit() ? 'คุณสมบัติ' : 'รายละเอียด';
+  // admin: สลับโหมดแก้ไข ⇄ ผู้เข้าชม
+  function syncModeSeg() {
+    var b = $('#btnMode'); if (!b) return;
+    var v = FP.isViewing(), tip = v ? 'โหมดผู้เข้าชม (ดูอย่างเดียว) – กดเพื่อกลับไปโหมดแก้ไข' : 'โหมดแก้ไข – กดเพื่อสลับเป็นโหมดผู้เข้าชม';
+    b.classList.toggle('on', v); b.innerHTML = ''; b.appendChild(ico(v ? 'eye' : 'edit')); b.title = tip; b.setAttribute('aria-label', tip);
+  }
+  var bm = $('#btnMode'); if (bm) bm.onclick = function () { FP.setViewAs(FP.isViewing() ? 'edit' : 'view'); };
+  syncModeSeg();
+  FP.on('role', function () {
+    syncModeSeg();
+    var p2 = $('#right .tabs button[data-tab="props"]'); if (p2) p2.textContent = canEdit() ? 'คุณสมบัติ' : 'รายละเอียด';
+    var plan = $('#right .tabs button[data-tab="plan"]');
+    if (!canEdit() && plan && plan.classList.contains('on') && p2) p2.click();
+    renderAll();
+  });
+  FP.showRightTab = function (name) { var b = $('#right .tabs button[data-tab="' + name + '"]'); if (b) b.click(); $('#right').classList.add('open'); };
+  FP.showLeftTab = function (name) { var b = $('#left .tabs button[data-tab="' + name + '"]'); if (b) b.click(); };
+
+  $('#btnSummary').onclick = function () { FP.openSummaryModal(); };
+  $('#btnExport').onclick = function () { FP.openExport(); };
+  $('#btnSettings').onclick = function () { FP.openSettings(); };
+  $('#btnHelp').onclick = function () { FP.openHelp(); };
+  $('#btnRefresh').onclick = function () {
+    if (FP.hasPending()) { toast('กำลังบันทึกการแก้ไข…'); FP.flush(); return; }
+    $('#btnRefresh').disabled = true;
+    api('api_bootstrap').then(function (d) {
+      FP.applyBootstrap(d); FP.emit('structure'); renderAll(); FP.paint(); toast('โหลดข้อมูลล่าสุดแล้ว', 'ok');
+    }).catch(function (e) { toast(e.message, 'err'); }).then(function () { $('#btnRefresh').disabled = false; });
+  };
+
+  FP.on('markers', function () { renderToolsCounts(); renderFloorsPane(); if (!$('#paneSum').hidden) renderSummary(); if (!UI.lockProps) renderProps(); });
+  FP.on('selection', function () { if (!UI.lockProps) renderProps(); if (!canEdit() && S.sel.size === 1) { var pb = $('#right .tabs button[data-tab="props"]'); if (pb && !pb.classList.contains('on')) pb.click(); $('#right').classList.add('open'); } });
+  FP.on('tool', function () { renderTools(); });
+  FP.on('floor', function () { updateFloorSelect(); renderFloorsPane(); renderTools(); renderProps(); renderPlanPane(); if (!$('#paneSum').hidden) renderSummary(); updateEmpty(); });
+  FP.on('structure', function () { renderAll(); });
+  FP.on('liveprops', function () { if (!UI.lockProps) syncPropsSize(); });
+  FP.on('calibrate', function (e) { askCalibrate(e.dpx); });
+  FP.on('level', function (e) { applyLevel(e.a, e.b); });
+  renderAll();
+};
+
+function renderAll() { updateFloorSelect(); renderTools(); renderFloorsPane(); renderProps(); renderPlanPane(); renderSummary(); updateEmpty(); }
+
+function updateEmpty() {
+  var box = $('#emptyState');
+  var has = S.floors.length > 0 && S.img;
+  box.hidden = !!has || !!S.cur;
+  if (box.hidden) return;
+  box.innerHTML = '';
+  box.appendChild(h('div', { class: 'card' },
+    FP.logoImg ? h('div', { style: { marginBottom: '14px' } }, FP.logoImg(96)) : null,
+    h('div', { style: { fontSize: '40px' }, text: '🗺️' }),
+    h('h3', { text: S.floors.length ? 'ไม่มีแปลนที่แสดงอยู่' : 'ยังไม่มีแปลน' }),
+    h('p', { class: 'muted', text: canEdit() ? 'เริ่มต้นด้วยการอัปโหลดแปลน PDF หรือรูปภาพ (เลือกได้หลายไฟล์พร้อมกัน) แล้วหมุน/ตั้งชื่อชั้นได้ตามต้องการ' : 'ผู้ดูแลระบบยังไม่ได้เพิ่มแปลน' }),
+    canEdit() ? h('button', { class: 'btn pri', onclick: function () { FP.openPlanImport(); } }, ico('upload'), 'เพิ่มแปลน / นำเข้าหลายไฟล์') : null));
+}
+
+function updateFloorSelect() {
+  var sel = $('#floorSelect'); if (!sel) return;
+  sel.innerHTML = '';
+  FP.visibleFloors().forEach(function (f) { sel.appendChild(h('option', { value: f.id, text: f.name + (f.group ? '  ·  ' + f.group : '') })); });
+  if (S.cur) sel.value = S.cur;
+}
+
+/* --------------------------------------------------------------- tools */
+function toolBtn(id, icon, label, title) {
+  var on = S.tool === id;
+  return h('button', { class: 'btn' + (on ? ' on' : ''), title: title, onclick: function () { FP.setTool(id); } }, ico(icon), label);
+}
+
+function renderTools() {
+  var p = $('#paneTools'); var scroll = p.scrollTop;
+  p.innerHTML = '';
+  p.appendChild(h('h4', { text: 'เครื่องมือ' }));
+  p.appendChild(h('div', { class: 'tools' },
+    toolBtn('select', 'pointer', 'เลือก', 'เลือก/ย้าย (V)'),
+    toolBtn('pan', 'hand', 'เลื่อน', 'เลื่อนแปลน (H)'),
+    toolBtn('measure', 'ruler', 'วัดระยะ', 'วัดระยะ (M)'),
+    canEdit() ? h('button', { class: 'btn', title: 'ตั้งสเกลแปลน', onclick: function () { FP.showRightTab('plan'); FP.setTool('calibrate'); } }, ico('target'), 'สเกล') : null));
+
+  p.appendChild(h('h4', { text: canEdit() ? (FP.isPhone && FP.isPhone() ? 'แตะชนิดอุปกรณ์ แล้วแตะบนแปลนเพื่อวาง' : 'คลิกชนิดอุปกรณ์ แล้วคลิกบนแปลนเพื่อวาง') : 'แตะชนิดอุปกรณ์เพื่อแสดงเฉพาะชนิดนั้นบนแปลน (ตู้ที่มีชนิดนั้นอยู่ภายในจะแสดงเป็นอุปกรณ์ชนิดนั้นแทน)' }));
+  if (!canEdit() && S.focusType) p.appendChild(h('button', { class: 'btn sm', style: { marginBottom: '8px' }, onclick: function () { FP.clearFocus(); } }, ico('x'), 'ล้างตัวกรอง (แสดงทั้งหมด)'));
+
+  S.cats.forEach(function (c) {
+    var types = S.types.filter(function (t) { return t.category === c.id && t.active; });
+    var wrap = h('div', { class: 'cat', dataset: { cat: c.id } });
+    var cnt = h('span', { class: 'cnt', dataset: { catcount: c.id } });
+    wrap.appendChild(h('div', { class: 'cat-h', onclick: function () { collapsed[c.id] = !collapsed[c.id]; renderTools(); } },
+      h('span', { class: 'dot', style: { background: c.color } }), h('span', { text: c.name }), cnt));
+    if (!collapsed[c.id]) {
+      var grid = h('div', { class: 'tiles' });
+      types.forEach(function (t) {
+        var on = S.tool === 'place' && S.placeType === t.id;
+        var tile = h('div', {
+          class: 'tile' + (on || (!canEdit() && S.focusType === t.id) ? ' on' : ''), title: t.name, dataset: { type: t.id }, role: 'button',
+          onclick: function () {
+            if (!canEdit()) { FP.setFocus(S.focusType === t.id ? '' : t.id); return; }
+            if (on) FP.setTool('select'); else FP.setTool('place', t.id); $('#left').classList.remove('open');
+          }
+        },
+          h('div', { class: 'im' }, iconImg(t)), h('div', { class: 'nm', text: t.name }), h('span', { class: 'n', dataset: { typecount: t.id }, text: '0' }),
+          canEdit() ? h('button', {
+            class: 'tl' + (t.hideLabel ? ' hid' : ''), type: 'button', dataset: { typelabel: t.id },
+            title: t.hideLabel ? 'ชื่อใต้ไอคอนชนิดนี้ถูกซ่อน – คลิกเพื่อแสดง' : 'ชื่อใต้ไอคอนชนิดนี้แสดงอยู่ – คลิกเพื่อซ่อน',
+            onclick: function (ev) {
+              ev.stopPropagation();
+              api('api_saveType', Object.assign({}, t, { hideLabel: !t.hideLabel })).then(function (types) { S.types = types; renderTools(); FP.paint(); })
+                .catch(function (e) { toast(e.message, 'err'); });
+            }
+          }, 'Aa') : null,
+          canEdit() ? h('button', {
+            class: 'tl fr' + (t.hideFrame ? ' hid' : ''), type: 'button', dataset: { typeframe: t.id },
+            title: t.hideFrame ? 'กรอบสีของชนิดนี้ถูกซ่อน – คลิกเพื่อแสดง' : 'กรอบสีของชนิดนี้แสดงอยู่ – คลิกเพื่อซ่อน',
+            onclick: function (ev) {
+              ev.stopPropagation();
+              api('api_saveType', Object.assign({}, t, { hideFrame: !t.hideFrame })).then(function (types) { S.types = types; renderTools(); FP.paint(); })
+                .catch(function (e) { toast(e.message, 'err'); });
+            }
+          }, ico('frame')) : null);
+        grid.appendChild(tile);
+      });
+      if (!types.length) grid.appendChild(h('div', { class: 'muted small', text: 'ยังไม่มีชนิดอุปกรณ์ในหมวดนี้' }));
+      wrap.appendChild(grid);
+    }
+    p.appendChild(wrap);
+  });
+  var btns = h('div', { class: 'row wrap', style: { marginTop: '16px' } });
+  if (canEdit()) {
+    btns.appendChild(h('button', { class: 'btn grow', onclick: function () { FP.openTypesManager(); } }, ico('edit'), 'จัดการชนิด/หมวด'));
+    btns.appendChild(h('button', { class: 'btn grow', onclick: function () { FP.openIconLibrary(); } }, ico('image'), 'คลังไอคอน'));
+  }
+  p.appendChild(btns);
+  renderToolsCounts();
+  p.scrollTop = scroll;
+}
+
+function renderToolsCounts() {
+  var F = FP.curFloor();
+  var counts = {}, cat = {};
+  if (F) FP.markersOf(F.id).forEach(function (m) { counts[m.typeId] = (counts[m.typeId] || 0) + 1; var t = FP.typeById(m.typeId); if (t) cat[t.category] = (cat[t.category] || 0) + 1; });
+  $$('[data-typecount]').forEach(function (el) { var n = counts[el.dataset.typecount] || 0; el.textContent = n; el.style.display = n ? '' : 'none'; });
+  $$('[data-catcount]').forEach(function (el) { el.textContent = (cat[el.dataset.catcount] || 0) + ' จุด'; });
+}
+
+/* -------------------------------------------------------------- floors */
+var dragFloorId = null;
+function renderFloorsPane() {
+  var p = $('#paneFloors'); var scroll = p.scrollTop;
+  p.innerHTML = '';
+  if (canEdit()) {
+    p.appendChild(h('div', { class: 'row wrap' },
+      h('button', { class: 'btn pri grow', onclick: function () { FP.openPlanImport(); } }, ico('upload'), 'เพิ่มแปลน / นำเข้าหลายไฟล์')));
+    p.appendChild(h('p', { class: 'muted small', style: { margin: '8px 0 10px' }, text: 'ลากที่ ⋮⋮ เพื่อสลับลำดับชั้น • ปุ่มตา = ซ่อน/แสดงชั้น' }));
+  }
+  var cntByFloor = {};
+  S.markers.forEach(function (m) { cntByFloor[m.floorId] = (cntByFloor[m.floorId] || 0) + 1; });
+  if (!S.floors.length) p.appendChild(h('p', { class: 'muted', text: 'ยังไม่มีแปลน' }));
+  S.floors.forEach(function (f, i) {
+    var it = h('div', {
+      class: 'floor-item' + (f.id === S.cur ? ' on' : '') + (f.visible === false ? ' hid' : ''), draggable: canEdit() ? 'true' : null,
+      onclick: function (e) { if (e.target.closest('button')) return; if (f.visible === false) return toast('ชั้นนี้ถูกซ่อนอยู่ – กดไอคอนตาเพื่อแสดง'); FP.setFloor(f.id); $('#left').classList.remove('open'); }
+    });
+    if (canEdit()) {
+      it.appendChild(h('span', { class: 'gr', text: '⋮⋮', title: 'ลากเพื่อสลับตำแหน่ง' }));
+      it.addEventListener('dragstart', function (e) { dragFloorId = f.id; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', f.id); } catch (er) { } });
+      it.addEventListener('dragover', function (e) { if (dragFloorId && dragFloorId !== f.id) { e.preventDefault(); it.classList.add('drag-over'); } });
+      it.addEventListener('dragleave', function () { it.classList.remove('drag-over'); });
+      it.addEventListener('drop', function (e) { e.preventDefault(); it.classList.remove('drag-over'); if (dragFloorId && dragFloorId !== f.id) moveFloorTo(dragFloorId, f.id); dragFloorId = null; });
+      it.addEventListener('dragend', function () { dragFloorId = null; });
+    }
+    it.appendChild(h('div', { class: 'grow', style: { minWidth: 0 } },
+      h('div', { class: 'nm', text: f.name }),
+      h('div', { class: 'sub', text: (f.group ? f.group + ' · ' : '') + 'หมุน ' + (((f.rot || 0) + (f.fine || 0)) % 360) + '°' })));
+    it.appendChild(h('span', { class: 'badge', text: cntByFloor[f.id] || 0, title: 'จำนวนจุดติดตั้ง' }));
+    if (canEdit()) {
+      it.appendChild(h('button', { class: 'btn sm icon', title: 'ขึ้น', disabled: i === 0, onclick: function () { swapFloor(i, i - 1); } }, ico('up')));
+      it.appendChild(h('button', { class: 'btn sm icon', title: 'ลง', disabled: i === S.floors.length - 1, onclick: function () { swapFloor(i, i + 1); } }, ico('down')));
+      it.appendChild(h('button', { class: 'btn sm icon', title: f.visible === false ? 'แสดงชั้น' : 'ซ่อนชั้น', onclick: function () { updateFloor(f.id, { visible: f.visible === false }, true); } }, ico(f.visible === false ? 'eyeoff' : 'eye')));
+    }
+    p.appendChild(it);
+  });
+  p.scrollTop = scroll;
+}
+
+function persistOrder() {
+  S.floors.forEach(function (f, i) { f.order = i + 1; });
+  api('api_reorderFloors', S.floors.map(function (f) { return f.id; })).catch(function (e) { toast('บันทึกลำดับไม่สำเร็จ: ' + e.message, 'err'); });
+  updateFloorSelect(); renderFloorsPane();
+}
+function swapFloor(a, b) { var t = S.floors[a]; S.floors[a] = S.floors[b]; S.floors[b] = t; persistOrder(); }
+function moveFloorTo(fromId, toId) {
+  var a = S.floors.findIndex(function (f) { return f.id === fromId; }), b = S.floors.findIndex(function (f) { return f.id === toId; });
+  if (a < 0 || b < 0) return;
+  var it = S.floors.splice(a, 1)[0]; S.floors.splice(b, 0, it); persistOrder();
+}
+
+var floorTimers = {};
+/** แก้ไขคุณสมบัติชั้น: ปรับในเครื่องทันที แล้วบันทึกขึ้น server (debounce) */
+function updateFloor(id, patch, immediate) {
+  var f = S.floors.find(function (x) { return x.id === id; }); if (!f) return Promise.resolve();
+  var old = {}; Object.keys(patch).forEach(function (k) { old[k] = f[k]; });
+  Object.assign(f, patch);
+  FP.paint();
+  var send = function () {
+    return api('api_updateFloor', id, floorPatchForServer(patch)).then(function (nf) {
+      var cur = S.floors.find(function (x) { return x.id === id; }); if (cur) { cur.updatedAt = nf.updatedAt; }
+      if (patch.name !== undefined) { S.markers.forEach(function (m) { /* ชื่อชั้นเก็บฝั่ง server เท่านั้น */ }); }
+    }).catch(function (e) { Object.assign(f, old); toast('บันทึกไม่สำเร็จ: ' + e.message, 'err'); FP.paint(); FP.emit('structure'); });
+  };
+  FP.emit('floor-meta');
+  if (patch.visible !== undefined || patch.name !== undefined || immediate) { updateFloorSelect(); renderFloorsPane(); }
+  if (immediate) return send();
+  clearTimeout(floorTimers[id]); floorTimers[id] = setTimeout(send, 700);
+  return Promise.resolve();
+}
+function floorPatchForServer(p) { var o = {}; Object.keys(p).forEach(function (k) { o[k] = p[k]; }); return o; }
+FP.updateFloor = updateFloor;
+
+/* --------------------------------------------------------------- props */
+function fieldRow(label, node) { return h('div', null, h('label', { class: 'f', text: label }), node); }
+function common(arr, key) { var v = arr[0][key]; return arr.every(function (m) { return m[key] === v; }) ? v : undefined; }
+
+function renderProps() {
+  var p = $('#paneProps'); var scroll = p.scrollTop;
+  var focusId = document.activeElement && p.contains(document.activeElement) ? document.activeElement.id : null;
+  p.innerHTML = '';
+  var F = FP.curFloor();
+  var sel = Array.from(S.sel).map(function (id) { return S.byId.get(id); }).filter(Boolean);
+  if (!sel.length) {
+    p.appendChild(h('h4', { text: 'ยังไม่ได้เลือกจุดติดตั้ง' }));
+    p.appendChild(h('div', { class: 'muted', html: !canEdit() ? (FP.isPhone && FP.isPhone() ? '• แตะไอคอนบนแปลนเพื่อดูรายละเอียดและอุปกรณ์ภายใน<br>• แตะชนิดอุปกรณ์ในแท็บ "อุปกรณ์" ไม่ได้สำหรับผู้ชม — ใช้ปุ่มกรอบเพื่อเลือกหลายจุด<br>• ลากนิ้วเพื่อเลื่อน บีบสองนิ้วเพื่อซูม' : '• คลิกไอคอนบนแปลนเพื่อดูรายละเอียดและอุปกรณ์ภายใน<br>• ลากบนพื้นที่ว่างเพื่อเลือกหลายจุด<br>• คลิกชนิดอุปกรณ์ทางซ้ายเพื่อแสดงเฉพาะชนิดนั้น<br>• ล้อเมาส์ = ซูม, ลากด้วยคลิกขวา/Space = เลื่อนแปลน') : FP.isPhone && FP.isPhone() ? '• แตะชนิดอุปกรณ์ในแท็บ "อุปกรณ์" แล้วแตะบนแปลนเพื่อวาง<br>• แตะที่ไอคอนเพื่อเลือก • แตะค้างแล้วลากที่ไอคอนที่เลือกไว้เพื่อย้าย • แตะ 2 ครั้งเพื่อดูรายละเอียด<br>• ปุ่มกรอบ (เหนือปุ่มซูม) = เลือกหลายจุดด้วยการลาก<br>• ลากมุมสี่เหลี่ยมเล็กที่มุมล่างขวาเพื่อปรับขนาด<br>• ลากนิ้วเดียวเพื่อเลื่อนแปลน • บีบสองนิ้วหรือแตะ 2 ครั้งที่พื้นที่ว่างเพื่อซูม' : '• คลิกชนิดอุปกรณ์ทางซ้าย แล้วคลิกบนแปลนเพื่อวาง<br>• คลิกที่ไอคอนเพื่อเลือก/ลากย้าย  •  ลากบนพื้นที่ว่างเพื่อเลือกหลายจุด<br>• ลากมุมสี่เหลี่ยมเล็กที่มุมล่างขวาเพื่อปรับขนาด<br>• <span class="kbd">Space</span>+ลาก หรือคลิกขวาลาก = เลื่อนแปลน, ล้อเมาส์ = ซูม' }));
+    if (F) {
+      var ms = FP.markersOf(F.id);
+      p.appendChild(h('h4', { text: 'ชั้นนี้' }));
+      var cats = S.cats.map(function (c) { return { c: c, n: ms.filter(function (m) { var t = FP.typeById(m.typeId); return t && t.category === c.id; }).length }; });
+      p.appendChild(h('div', { class: 'kpis' }, cats.map(function (x) { return h('div', { class: 'kpi' }, h('b', { text: x.n, style: { color: x.c.color } }), h('span', { text: x.c.name })); })));
+      if (canEdit() && ms.length) p.appendChild(h('button', { class: 'btn', onclick: function () { S.sel = new Set(ms.map(function (m) { return m.id; })); FP.emit('selection'); FP.paint(); } }, 'เลือกทั้งหมดในชั้นนี้'));
+    }
+    return;
+  }
+  var one = sel.length === 1, m0 = sel[0];
+  if (!canEdit()) {   // โหมดผู้ชม: การ์ดรายละเอียดอุปกรณ์
+    if (one) {
+      if (FP.isShare() && !FP.perm('details')) {
+        p.appendChild(h('h4', { text: m0.code || FP.typeById(m0.typeId).name }));
+        p.appendChild(h('p', { class: 'muted small', text: 'ลิงก์นี้ไม่เปิดให้ดูรายละเอียดอุปกรณ์' }));
+      } else p.appendChild(FP.detailCard(m0));
+    } else {
+      var showD = !(FP.isShare() && !FP.perm('details'));
+      p.appendChild(h('div', { class: 'ms-h' }, h('b', { text: 'เลือก ' + sel.length + ' จุด' }),
+        h('button', { class: 'btn sm', onclick: function () { S.sel = new Set(); FP.emit('selection'); FP.paint(); } }, ico('x'), 'ล้างการเลือก')));
+      // สรุปตามชนิด
+      var byT = {}; sel.forEach(function (m) { byT[m.typeId] = (byT[m.typeId] || 0) + 1; });
+      var tl = h('div', { class: 'ms-types' });
+      Object.keys(byT).forEach(function (tid) {
+        var t = FP.typeById(tid); if (!t) return;
+        tl.appendChild(h('div', { class: 'ms-t' }, h('span', { class: 'mi' }, iconImg(t)), h('span', { class: 'nm', text: t.name }), h('b', { text: '×' + byT[tid] })));
+      });
+      p.appendChild(tl);
+      // อุปกรณ์ภายในรวมของจุดที่เลือก
+      if (showD) {
+        var agg = {};
+        sel.forEach(function (m) { FP.effectiveContents(m).list.forEach(function (c) { var k = c.typeId ? 't|' + c.typeId : 'n|' + c.name; (agg[k] = agg[k] || { name: c.name, typeId: c.typeId, qty: 0 }).qty += (+c.qty || 0); }); });
+        var ak = Object.keys(agg);
+        if (ak.length) {
+          p.appendChild(h('h4', { text: 'อุปกรณ์ภายในรวม' }));
+          p.appendChild(h('ul', { class: 'ct-list' }, ak.map(function (k) { var ag = agg[k], at = ag.typeId ? FP.typeById(ag.typeId) : null; return h('li', null, h('span', { text: at ? at.name : ag.name }), h('b', { text: '×' + ag.qty })); })));
+        }
+      }
+      p.appendChild(h('h4', { text: 'รายการจุด (แตะเพื่อดูรายละเอียด)' }));
+      sel.slice(0, 100).forEach(function (m) {
+        var t = FP.typeById(m.typeId);
+        p.appendChild(h('div', { class: 'floor-item', onclick: function () { S.sel = new Set([m.id]); FP.emit('selection'); FP.paint(); } },
+          h('span', { class: 'mi' }, t ? iconImg(t) : null),
+          h('div', { class: 'grow' }, h('div', { class: 'nm', text: m.code || '(ไม่มีรหัส)' }), h('div', { class: 'sub', text: (t ? t.name : '') + (m.label ? ' · ' + m.label : '') }))));
+      });
+      if (sel.length > 100) p.appendChild(h('p', { class: 'muted small', text: 'แสดง 100 จุดแรก' }));
+    }
+    p.scrollTop = scroll; return;
+  }
+  var t0 = FP.typeById(common(sel, 'typeId'));
+  p.appendChild(h('div', { class: 'row', style: { marginBottom: '6px' } },
+    t0 ? h('div', { style: { width: '46px', height: '46px', display: 'grid', placeItems: 'center' } }, iconImg(t0, '')) : null,
+    h('div', { class: 'grow' }, h('b', { text: one ? (m0.code || '(ไม่มีรหัส)') : 'เลือก ' + sel.length + ' จุด' }), h('div', { class: 'muted small', text: t0 ? t0.name : 'หลายชนิด' }))));
+  if (p.firstChild && p.firstChild.querySelector('img')) p.firstChild.querySelector('img').style.maxHeight = '42px';
+
+  var ids = sel.map(function (m) { return m.id; });
+  var dis = !canEdit();
+  function lockRun(fn) { UI.lockProps = true; try { fn(); } finally { UI.lockProps = false; } }
+
+  var typeSel = typeSelect(common(sel, 'typeId'), function (v) { FP.patchMarkers(ids, { typeId: v }); }, { mixed: common(sel, 'typeId') === undefined });
+  typeSel.disabled = dis; p.appendChild(fieldRow('ชนิดอุปกรณ์', typeSel));
+
+  if (one) {
+    p.appendChild(fieldRow('รหัส', h('input', { type: 'text', id: 'pf_code', value: m0.code, disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { code: e.target.value.trim() }); }); } })));
+    p.appendChild(fieldRow('ชื่อ / คำอธิบายตำแหน่ง', h('input', { type: 'text', id: 'pf_label', value: m0.label, placeholder: 'เช่น หน้าลิฟต์โถง B', disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { label: e.target.value.trim() }); }); } })));
+  }
+  var st = h('select', { id: 'pf_status', disabled: dis, onchange: function (e) { FP.patchMarkers(ids, { status: e.target.value }); } });
+  if (common(sel, 'status') === undefined) st.appendChild(h('option', { value: '', text: '(ต่างกัน)' }));
+  Object.keys(STATUS).forEach(function (k) { st.appendChild(h('option', { value: k, text: STATUS[k].label })); });
+  st.value = common(sel, 'status') === undefined ? '' : (m0.status || 'installed');
+  p.appendChild(fieldRow('สถานะ', st));
+
+  // ซ่อน/แสดงชื่อใต้ไอคอน (รายจุด)
+  var hlCommon = common(sel, 'hideLabel');
+  var hlSel = h('select', { id: 'pf_hidelabel', disabled: dis, onchange: function (e) { if (e.target.value === '~') return; FP.patchMarkers(ids, { hideLabel: e.target.value }); } });
+  if (hlCommon === undefined) hlSel.appendChild(h('option', { value: '~', text: '(ต่างกัน)' }));
+  hlSel.appendChild(h('option', { value: '', text: 'ตามชนิด' + (t0 ? (t0.hideLabel ? ' (ซ่อน)' : ' (แสดง)') : '') }));
+  hlSel.appendChild(h('option', { value: '0', text: 'แสดงชื่อ' }));
+  hlSel.appendChild(h('option', { value: '1', text: 'ซ่อนชื่อ' }));
+  hlSel.value = hlCommon === undefined ? '~' : hlCommon;
+  p.appendChild(fieldRow('ชื่อ/รหัสใต้ไอคอน (L)', hlSel));
+
+  // กรอบสี: เปิด/ปิด + เปลี่ยนสีรายจุด
+  var frCommon = common(sel, 'frame');
+  var frSel = h('select', { id: 'pf_frame', disabled: dis, onchange: function (e) { if (e.target.value === '~') return; FP.patchMarkers(ids, { frame: e.target.value }); } });
+  if (frCommon === undefined) frSel.appendChild(h('option', { value: '~', text: '(ต่างกัน)' }));
+  frSel.appendChild(h('option', { value: '', text: 'ตามชนิด' + (t0 ? (t0.hideFrame ? ' (ซ่อน)' : ' (แสดง)') : '') }));
+  frSel.appendChild(h('option', { value: '0', text: 'แสดงกรอบสี' }));
+  frSel.appendChild(h('option', { value: '1', text: 'ซ่อนกรอบสี' }));
+  frSel.value = frCommon === undefined ? '~' : frCommon;
+  p.appendChild(fieldRow('กรอบสีรอบไอคอน', frSel));
+  var colCommon = common(sel, 'color');
+  var defCol = t0 ? FP.frameColor({ color: '' }, t0) : '#2563eb';
+  p.appendChild(h('label', { class: 'f' }, 'สีกรอบ' + (colCommon === undefined ? ' (แต่ละจุดต่างกัน)' : '')));
+  p.appendChild(FP.colorField(colCommon || '', defCol, function (v) { FP.patchMarkers(ids, { color: v }); }, { disabled: dis }));
+  var lcCommon = common(sel, 'labelColor');
+  var defLc = t0 && t0.labelColor ? t0.labelColor : '#111827';
+  p.appendChild(h('label', { class: 'f' }, 'สีของรหัส/ชื่อใต้ไอคอน' + (lcCommon === undefined ? ' (แต่ละจุดต่างกัน)' : '')));
+  p.appendChild(FP.colorField(lcCommon || '', defLc, function (v) { FP.patchMarkers(ids, { labelColor: v }); }, { disabled: dis, palette: ['#111827', '#dc2626', '#ea580c', '#16a34a', '#2563eb', '#7c3aed', '#db2777', '#ffffff'] }));
+
+  // ขนาด
+  var szVal = common(sel, 'size');
+  var defSize = t0 ? t0.size : 36;
+  var useDef = h('input', { type: 'checkbox', id: 'pf_sizedef', checked: !szVal, disabled: dis });
+  var szR = h('input', { type: 'range', id: 'pf_size', min: 8, max: 160, step: 1, value: szVal || defSize, disabled: dis });
+  var szN = h('input', { type: 'number', id: 'pf_sizen', min: 6, max: 300, step: 1, value: szVal || defSize, style: { width: '72px' }, disabled: dis });
+  function setSize(v) { v = FP.clamp(Math.round(+v || defSize), 6, 300); szR.value = v; szN.value = v; useDef.checked = false; FP.patchMarkers(ids, { size: v }, 'size'); }
+  szR.oninput = function () { lockRun(function () { setSize(szR.value); }); };
+  szN.onchange = function () { lockRun(function () { setSize(szN.value); }); };
+  useDef.onchange = function () { if (useDef.checked) { FP.patchMarkers(ids, { size: 0 }); } else setSize(szN.value); };
+  p.appendChild(h('label', { class: 'f' }, 'ขนาดไอคอน (หน่วย)'));
+  p.appendChild(h('div', { class: 'row' }, szR, szN));
+  p.appendChild(h('label', { class: 'row small muted', style: { marginTop: '4px' } }, useDef, 'ใช้ขนาดตามชนิด (' + defSize + ')'));
+
+  // มุมหมุน
+  var angR = h('input', { type: 'range', id: 'pf_ang', min: -180, max: 180, step: 1, value: common(sel, 'angle') || 0, disabled: dis });
+  var angN = h('input', { type: 'number', id: 'pf_angn', step: 1, value: common(sel, 'angle') || 0, style: { width: '72px' }, disabled: dis });
+  function setAng(v) { v = FP.clamp(Math.round(+v || 0), -180, 180); angR.value = v; angN.value = v; FP.patchMarkers(ids, { angle: v }, 'angle'); }
+  angR.oninput = function () { lockRun(function () { setAng(angR.value); }); };
+  angN.onchange = function () { lockRun(function () { setAng(angN.value); }); };
+  p.appendChild(h('label', { class: 'f' }, 'หมุนไอคอน (องศา)'));
+  p.appendChild(h('div', { class: 'row' }, angR, angN, h('button', { class: 'btn sm', disabled: dis, onclick: function () { setAng(0); } }, '0°')));
+
+  if (one) {
+    p.appendChild(fieldRow('เลขที่/Serial', h('input', { type: 'text', id: 'pf_serial', value: m0.serial, disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { serial: e.target.value.trim() }); }); } })));
+    var dd = daysUntil(m0.expire);
+    p.appendChild(fieldRow('วันหมดอายุ / ครบตรวจ', h('input', { type: 'date', id: 'pf_expire', value: m0.expire, disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { expire: e.target.value }); }); } })));
+    if (dd !== null && dd <= 60) p.appendChild(h('div', { class: 'small', style: { color: dd < 0 ? 'var(--danger)' : 'var(--warn)', marginTop: '4px' }, text: dd < 0 ? 'เกินกำหนด ' + (-dd) + ' วัน' : 'อีก ' + dd + ' วันจะครบกำหนด' }));
+    p.appendChild(fieldRow('หมายเหตุ', h('textarea', { id: 'pf_note', disabled: dis, onchange: function (e) { lockRun(function () { FP.patchMarkers(ids, { note: e.target.value }); }); } }, m0.note || '')));
+    // อุปกรณ์ภายใน (เช่น ตู้ Fire Hose → ถังดับเพลิง/ขวาน/หัวฉีด)
+    var ec = FP.effectiveContents(m0);
+    p.appendChild(h('h4', null, 'อุปกรณ์ภายใน', h('span', { class: 'muted small', text: '  ' + ec.list.length + ' รายการ' })));
+    var ctMode = h('select', { id: 'pf_ctmode', disabled: dis, onchange: function (e) {
+      if (e.target.value === 'type') FP.patchMarkers(ids, { contents: null });
+      else FP.patchMarkers(ids, { contents: (FP.typeById(m0.typeId) && FP.typeById(m0.typeId).contents || []).map(function (c) { return Object.assign({}, c); }) });
+    } }, [h('option', { value: 'type', text: 'ตามชนิดอุปกรณ์' }), h('option', { value: 'custom', text: 'กำหนดเฉพาะจุดนี้' })]);
+    ctMode.value = ec.custom ? 'custom' : 'type';
+    p.appendChild(ctMode);
+    if (ec.custom) p.appendChild(h('div', { style: { marginTop: '6px' } }, FP.contentsEditor(ec.list, function (list) { UI.lockProps = true; try { FP.patchMarkers(ids, { contents: list }, 'contents'); } finally { UI.lockProps = false; } })));
+    else if (ec.list.length) p.appendChild(h('ul', { class: 'ct-list' }, ec.list.map(function (c) { return h('li', null, h('span', { text: c.name }), h('b', { text: '×' + c.qty })); })));
+    else p.appendChild(h('p', { class: 'muted small', text: 'ชนิดนี้ยังไม่มีรายการอุปกรณ์ภายใน – ตั้งได้ที่ "จัดการชนิด/หมวด" หรือเลือก "กำหนดเฉพาะจุดนี้"' }));
+    p.appendChild(h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: function () { FP.openDetail(m0.id); } }, ico('info'), 'ดูการ์ดรายละเอียด'));
+    var tt = FP.typeById(m0.typeId);
+    if (tt && tt.attrs && Object.keys(tt.attrs).some(function (k) { return tt.attrs[k]; })) {
+      p.appendChild(h('h4', { text: 'ข้อมูลตามชนิด' }));
+      var tb = h('table', { class: 't' });
+      Object.keys(tt.attrs).forEach(function (k) { if (tt.attrs[k]) tb.appendChild(h('tr', null, h('td', { class: 'muted', text: k }), h('td', { text: tt.attrs[k] }))); });
+      p.appendChild(tb);
+    }
+  } else if (!dis) {
+    p.appendChild(h('h4', { text: 'จัดแนว' }));
+    var al = h('div', { class: 'row wrap' });
+    [['left', 'ซ้าย'], ['cx', 'กึ่งกลาง ↔'], ['right', 'ขวา'], ['top', 'บน'], ['cy', 'กึ่งกลาง ↕'], ['bottom', 'ล่าง'], ['dh', 'กระจาย ↔'], ['dv', 'กระจาย ↕']].forEach(function (a) {
+      al.appendChild(h('button', { class: 'btn sm', onclick: function () { FP.alignSelected(a[0]); } }, a[1]));
+    });
+    p.appendChild(al);
+  }
+  if (!dis) {
+    p.appendChild(h('hr', { class: 's' }));
+    p.appendChild(h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: FP.duplicateSelected }, ico('copy'), 'ทำซ้ำ'),
+      h('button', { class: 'btn', onclick: function () { var ty = common(sel, 'typeId'); if (ty) { var F2 = FP.curFloor(); S.sel = new Set(FP.markersOf(F2.id).filter(function (m) { return m.typeId === ty; }).map(function (m) { return m.id; })); FP.emit('selection'); FP.paint(); } }, disabled: !common(sel, 'typeId') }, 'เลือกชนิดเดียวกัน'),
+      h('button', { class: 'btn danger', onclick: FP.deleteSelected }, ico('trash'), 'ลบ')));
+  }
+  p.scrollTop = scroll;
+  if (focusId) { var fe = document.getElementById(focusId); if (fe) { try { fe.focus(); } catch (e) { } } }
+}
+
+function syncPropsSize() {
+  var m = S.sel.size === 1 ? S.byId.get(Array.from(S.sel)[0]) : null; if (!m) return;
+  var r = $('#pf_size'), n = $('#pf_sizen'), d = $('#pf_sizedef');
+  if (r && n) { r.value = FP.typeSize(m); n.value = FP.typeSize(m); if (d) d.checked = false; }
+}
+
+/* ---------------------------------------------------------- plan pane */
+function groupsList() { var s = {}; S.floors.forEach(function (f) { if (f.group) s[f.group] = 1; }); return Object.keys(s); }
+
+function renderPlanPane() {
+  var p = $('#panePlan'); if (!p) return;
+  var scroll = p.scrollTop; p.innerHTML = '';
+  var F = FP.curFloor();
+  if (!F) { p.appendChild(h('p', { class: 'muted', text: 'ยังไม่ได้เลือกชั้น' })); return; }
+  var dis = !canEdit();
+  var dl = h('datalist', { id: 'groupList' }, groupsList().map(function (g) { return h('option', { value: g }); }));
+  p.appendChild(dl);
+  p.appendChild(h('h4', { text: 'ข้อมูลชั้น' }));
+  p.appendChild(fieldRow('ชื่อชั้น', h('input', { type: 'text', value: F.name, disabled: dis, onchange: function (e) { var v = e.target.value.trim(); if (v) updateFloor(F.id, { name: v }, true); else e.target.value = F.name; } })));
+  p.appendChild(fieldRow('กลุ่ม/อาคาร', h('input', { type: 'text', value: F.group, list: 'groupList', placeholder: 'เช่น อาคารหลัก / อาคารจอดรถ', disabled: dis, onchange: function (e) { updateFloor(F.id, { group: e.target.value.trim() }, true); } })));
+  p.appendChild(fieldRow('หมายเหตุ', h('textarea', { disabled: dis, onchange: function (e) { updateFloor(F.id, { note: e.target.value }, true); } }, F.note || '')));
+
+  p.appendChild(h('h4', { text: 'การหมุนแปลน' }));
+  var fineR = h('input', { type: 'range', min: -45, max: 45, step: 0.1, value: F.fine || 0, disabled: dis });
+  var fineN = h('input', { type: 'number', min: -180, max: 180, step: 0.1, value: F.fine || 0, style: { width: '78px' }, disabled: dis });
+  function setRot(rot, fine, refit) {
+    var patch = {}; if (rot !== null) patch.rot = ((rot % 360) + 360) % 360; if (fine !== null) patch.fine = Math.round(fine * 10) / 10;
+    updateFloor(F.id, patch, false); if (refit) FP.fitView(); else FP.paint();
+    fineR.value = F.fine || 0; fineN.value = F.fine || 0; rotInfo.textContent = 'หมุนหลัก ' + (F.rot || 0) + '°';
+  }
+  var rotInfo = h('span', { class: 'muted small', text: 'หมุนหลัก ' + (F.rot || 0) + '°' });
+  p.appendChild(h('div', { class: 'row wrap' },
+    h('button', { class: 'btn', disabled: dis, onclick: function () { setRot((F.rot || 0) - 90, null, true); } }, ico('rotccw'), '90°'),
+    h('button', { class: 'btn', disabled: dis, onclick: function () { setRot((F.rot || 0) + 90, null, true); } }, ico('rotcw'), '90°'),
+    h('button', { class: 'btn', disabled: dis, onclick: function () { setRot((F.rot || 0) + 180, null, true); } }, '180°'), rotInfo));
+  p.appendChild(h('label', { class: 'f', text: 'ปรับละเอียด (องศา) – จุดติดตั้งจะหมุนตามแปลน ไอคอนยังตั้งตรงเสมอ' }));
+  fineR.oninput = function () { setRot(null, +fineR.value, false); };
+  fineN.onchange = function () { setRot(null, FP.clamp(+fineN.value || 0, -180, 180), false); };
+  p.appendChild(h('div', { class: 'row' }, fineR, fineN));
+  p.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+    h('button', { class: 'btn sm', disabled: dis, onclick: function () { setRot(null, 0, false); } }, 'รีเซ็ตมุมละเอียด'),
+    h('button', { class: 'btn sm', disabled: dis, title: 'คลิก 2 จุดตามแนวผนังที่ควรเป็นแนวนอน/ตั้ง', onclick: function () { FP.setTool('level'); } }, ico('level'), 'ปรับแนวด้วยเส้น')));
+
+  p.appendChild(h('h4', { text: 'ขนาดไอคอนทั้งชั้น' }));
+  var scR = h('input', { type: 'range', min: 0.3, max: 3, step: 0.05, value: F.iconScale || 1, disabled: dis });
+  var scT = h('span', { class: 'small muted', text: '× ' + (F.iconScale || 1).toFixed(2), style: { minWidth: '52px', textAlign: 'right' } });
+  scR.oninput = function () { scT.textContent = '× ' + (+scR.value).toFixed(2); updateFloor(F.id, { iconScale: +scR.value }, false); };
+  p.appendChild(h('div', { class: 'row' }, scR, scT));
+  p.appendChild(h('p', { class: 'muted small', text: 'คูณกับขนาดของแต่ละชนิด/แต่ละจุด – เหมาะเมื่อแปลนแต่ละชั้นมีมาตราส่วนต่างกัน' }));
+
+  p.appendChild(h('h4', { text: 'สเกลและรัศมีครอบคลุม' }));
+  p.appendChild(h('div', { class: 'muted small', text: F.mPerUnit > 0 ? '1 พิกเซลภาพ = ' + F.mPerUnit.toFixed(4) + ' เมตร (ภาพกว้าง ≈ ' + (F.width * F.mPerUnit).toFixed(0) + ' ม.)' : 'ยังไม่ได้ตั้งสเกล' }));
+  p.appendChild(h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+    h('button', { class: 'btn sm', disabled: dis, onclick: function () { FP.setTool('calibrate'); } }, ico('target'), 'ตั้งสเกล (คลิก 2 จุด)'),
+    F.mPerUnit > 0 ? h('button', { class: 'btn sm', disabled: dis, onclick: function () { updateFloor(F.id, { mPerUnit: '' }, true).then(renderPlanPane); } }, 'ล้างสเกล') : null));
+  p.appendChild(fieldRow('รัศมีครอบคลุมถังดับเพลิง (เมตร) – กดปุ่ม "รัศมี" บนแถบเครื่องมือ', h('input', { type: 'number', min: 1, step: 1, value: S.cfg.coverageRadiusM || 20, onchange: function (e) { S.cfg.coverageRadiusM = +e.target.value || 20; FP.paint(); if (isAdmin()) api('api_saveConfig', { coverageRadiusM: S.cfg.coverageRadiusM }).catch(function () { }); } })));
+  p.appendChild(h('p', { class: 'muted small', text: 'วงรัศมีเป็นระยะเส้นตรงโดยประมาณ (ไม่คำนึงผนัง) – ใช้ช่วยตรวจความครอบคลุมเบื้องต้น ควรตรวจกับมาตรฐาน/กฎหมายที่เกี่ยวข้องอีกครั้ง' }));
+
+  if (!dis) {
+    p.appendChild(h('h4', { text: 'อัปเดตแปลน' }));
+    p.appendChild(h('div', { class: 'row wrap' },
+      h('button', { class: 'btn', onclick: function () { FP.openReplacePlan(F.id); } }, ico('upload'), 'เปลี่ยนไฟล์แปลน'),
+      h('button', { class: 'btn', onclick: function () { FP.openRevisions(F.id); } }, ico('layers'), 'ประวัติแปลน')));
+    p.appendChild(h('p', { class: 'muted small', text: 'จุดติดตั้งจะอยู่ตำแหน่งสัดส่วนเดิม หากแปลนใหม่เลื่อน/ขยายต่างจากเดิมให้ใช้ "ปรับตำแหน่งจุดทั้งหมด" ด้านล่าง' }));
+
+    p.appendChild(h('h4', { text: 'ปรับตำแหน่งจุดทั้งหมดในชั้นนี้' }));
+    var tdx = h('input', { type: 'number', step: 0.1, value: 0 }), tdy = h('input', { type: 'number', step: 0.1, value: 0 }), tsc = h('input', { type: 'number', step: 0.1, value: 100 }), trt = h('input', { type: 'number', step: 0.1, value: 0 });
+    p.appendChild(h('div', { class: 'grid2' }, fieldRow('เลื่อนแนวนอน (% ของความกว้างภาพ)', tdx), fieldRow('เลื่อนแนวตั้ง (% ของความสูงภาพ)', tdy), fieldRow('ย่อ/ขยาย (%)', tsc), fieldRow('หมุน (องศา)', trt)));
+    p.appendChild(h('button', { class: 'btn', style: { marginTop: '8px' }, onclick: function () { FP.transformAll(+tdx.value, +tdy.value, +tsc.value, +trt.value); toast('ปรับตำแหน่งแล้ว (เลิกทำได้ด้วย Ctrl+Z)', 'ok'); tdx.value = 0; tdy.value = 0; tsc.value = 100; trt.value = 0; } }, 'ใช้การปรับตำแหน่ง'));
+
+    p.appendChild(h('h4', { text: 'อันตราย' }));
+    p.appendChild(h('div', { class: 'row wrap' },
+      h('button', { class: 'btn danger', onclick: function () { clearFloorMarkers(F); } }, ico('trash'), 'ลบจุดทั้งหมดในชั้นนี้'),
+      isAdmin() ? h('button', { class: 'btn danger', onclick: function () { deleteFloor(F); } }, ico('trash'), 'ลบชั้นนี้') : null));
+  }
+  p.scrollTop = scroll;
+}
+FP.renderPlanPane = renderPlanPane;
+
+function clearFloorMarkers(F) {
+  var n = FP.markersOf(F.id).length;
+  if (!n) return toast('ชั้นนี้ไม่มีจุดติดตั้ง');
+  FP.confirmDialog('ลบจุดติดตั้งทั้งหมด ' + n + ' จุดในชั้น "' + F.name + '" ?', { okLabel: 'ลบทั้งหมด', danger: true, note: 'สามารถกด Ctrl+Z เพื่อเลิกทำได้' }).then(function (ok) {
+    if (!ok) return;
+    S.sel = new Set(FP.markersOf(F.id).map(function (m) { return m.id; })); FP.deleteSelected();
+  });
+}
+function deleteFloor(F) {
+  FP.confirmDialog('ลบชั้น "' + F.name + '" พร้อมจุดติดตั้งและไฟล์แปลนทั้งหมด? การลบนี้ย้อนกลับไม่ได้', { okLabel: 'ลบชั้น', danger: true }).then(function (ok) {
+    if (!ok) return;
+    FP.flush().then(function () { return api('api_deleteFloor', F.id); }).then(function () {
+      S.markers = S.markers.filter(function (m) { return m.floorId !== F.id; }); FP.reindex();
+      S.floors = S.floors.filter(function (f) { return f.id !== F.id; });
+      var nxt = FP.visibleFloors()[0];
+      S.cur = null; S.img = null;
+      if (nxt) FP.setFloor(nxt.id); else { FP.emit('floor'); FP.paint(); }
+      toast('ลบชั้นแล้ว', 'ok');
+    }).catch(function (e) { toast(e.message, 'err'); });
+  });
+}
+
+function askCalibrate(dpx) {
+  var F = FP.curFloor(); if (!F) return;
+  FP.promptDialog('ระยะจริงของเส้นที่คลิก (เมตร)', '', { type: 'number', ok: 'ตั้งสเกล', note: 'ระยะบนภาพ = ' + Math.round(dpx) + ' พิกเซล' }).then(function (v) {
+    S.pts = []; FP.setTool('select');
+    var meters = parseFloat(v);
+    if (!(meters > 0)) return;
+    updateFloor(F.id, { mPerUnit: meters / dpx }, true).then(function () { toast('ตั้งสเกลแล้ว: 1 พิกเซล = ' + (meters / dpx).toFixed(4) + ' ม.', 'ok'); renderPlanPane(); FP.paint(); });
+  });
+}
+function applyLevel(a, b) {
+  var F = FP.curFloor(), g = FP.getG(); if (!F || !g) return;
+  // มุมของเส้นบนหน้าจอ (ปัจจุบัน)
+  var sa = FP.toScreen(g, { tx: 0, ty: 0, k: 1 }, a.x, a.y), sb = FP.toScreen(g, { tx: 0, ty: 0, k: 1 }, b.x, b.y);
+  var ang = Math.atan2(sb.y - sa.y, sb.x - sa.x) * 180 / Math.PI; // องศาปัจจุบันของเส้น
+  FP.choiceDialog('ต้องการให้เส้นที่คลิกเป็นแนวไหน?', [{ v: 'h', label: 'แนวนอน' }, { v: 'v', label: 'แนวตั้ง' }]).then(function (c) {
+    S.pts = []; FP.setTool('select');
+    if (!c) { FP.paint(); return; }
+    var target = c === 'h' ? 0 : 90;
+    // หาการหมุนที่น้อยที่สุดเพื่อให้เส้นเป็นแนวเป้าหมาย (mod 180)
+    var delta = target - ang; delta = ((delta % 180) + 270) % 180 - 90;
+    var fine = Math.round(((F.fine || 0) + delta) * 10) / 10;
+    var rot = F.rot || 0;
+    if (fine > 45) { fine -= 90; rot += 90; } else if (fine < -45) { fine += 90; rot -= 90; }
+    updateFloor(F.id, { rot: ((rot % 360) + 360) % 360, fine: fine }, true).then(function () { FP.fitView(); renderPlanPane(); toast('ปรับแนวแล้ว (' + delta.toFixed(1) + '°)', 'ok'); });
+  });
+}
+
+/* ------------------------------------------------------------- summary */
+function statusBars(tot, total) {
+  var wrap = h('div');
+  Object.keys(STATUS).forEach(function (k) {
+    var n = tot.byStatus[k] || 0; if (!n) return;
+    wrap.appendChild(h('div', { class: 'row', style: { margin: '4px 0' } },
+      h('span', { style: { width: '92px', fontSize: '12.5px' } }, h('span', { class: 'status-dot', style: { background: STATUS[k].color } }), STATUS[k].label),
+      h('div', { class: 'bar grow' }, h('i', { style: { width: (n / total * 100) + '%', background: STATUS[k].color } })), h('b', { text: n, style: { width: '34px', textAlign: 'right' } })));
+  });
+  return wrap;
+}
+
+function renderSummary() {
+  var p = $('#paneSum'); if (!p || p.hidden) return;
+  var scroll = p.scrollTop; p.innerHTML = '';
+  var all = FP.computeSummary();
+  var F = FP.curFloor();
+  p.appendChild(h('div', { class: 'kpis' }, S.cats.map(function (c) {
+    return h('div', { class: 'kpi' }, h('b', { text: all.tot.byCat[c.id] || 0, style: { color: c.color } }), h('span', { text: c.name + ' (รวม)' }));
+  })));
+  p.appendChild(h('div', { class: 'row', style: { marginBottom: '8px' } }, h('b', { class: 'grow', text: 'รวมทุกชั้น ' + all.tot.total + ' รายการ' + (all.tot.inner ? ' (รวมในตู้ ' + all.tot.inner + ')' : '') }),
+    h('button', { class: 'btn sm', onclick: function () { FP.openSummaryModal(); } }, 'ตารางเต็ม')));
+
+  if (F) {
+    var cur = all.rows.find(function (r) { return r.floor.id === F.id; });
+    p.appendChild(h('h4', { text: 'ชั้นนี้ – ' + F.name }));
+    var tb = h('table', { class: 't' });
+    var any = false;
+    S.cats.forEach(function (c) {
+      var ts = S.types.filter(function (t) { return t.category === c.id && cur && cur.byType[t.id]; });
+      if (!ts.length) return; any = true;
+      tb.appendChild(h('tr', null, h('td', { colspan: 2, style: { fontWeight: 600, background: 'var(--panel2)' } }, h('span', { class: 'status-dot', style: { background: c.color } }), c.name)));
+      ts.forEach(function (t) {
+        tb.appendChild(h('tr', { class: 'clk', onclick: function () { S.sel = new Set(FP.markersWithType(F.id, t.id).map(function (m) { return m.id; })); FP.emit('selection'); FP.paint(); FP.showRightTab('props'); } },
+          h('td', null, iconImg(t), t.name, cur.innerByType[t.id] ? h('span', { class: 'muted small', text: '  (ในตู้ ' + cur.innerByType[t.id] + ')' }) : null), h('td', { class: 'n', text: cur.byType[t.id] })));
+      });
+    });
+    if (!any) tb.appendChild(h('tr', null, h('td', { class: 'muted', text: 'ยังไม่มีจุดติดตั้งในชั้นนี้' })));
+    else tb.appendChild(h('tr', { class: 'tot' }, h('td', { text: 'รวมชั้นนี้' }), h('td', { class: 'n', text: cur.total })));
+    p.appendChild(tb);
+  }
+
+  p.appendChild(h('h4', { text: 'แยกรายชั้น (คลิกเพื่อไปที่ชั้น)' }));
+  var t2 = h('table', { class: 't' });
+  var head = h('tr', null, h('th', { text: 'ชั้น' }));
+  S.cats.forEach(function (c) { head.appendChild(h('th', { class: 'n', text: c.name.replace('ตู้ ', '').replace('ถัง', 'ถัง'), title: c.name })); });
+  head.appendChild(h('th', { class: 'n', text: 'รวม' })); t2.appendChild(head);
+  all.rows.forEach(function (r) {
+    var tr = h('tr', { class: 'clk', onclick: function () { if (r.floor.visible === false) return; FP.setFloor(r.floor.id); } }, h('td', { text: r.floor.name, style: { fontWeight: r.floor.id === S.cur ? 700 : 400 } }));
+    S.cats.forEach(function (c) { tr.appendChild(h('td', { class: 'n', text: r.byCat[c.id] || '–' })); });
+    tr.appendChild(h('td', { class: 'n', text: r.total, style: { fontWeight: 700 } })); t2.appendChild(tr);
+  });
+  var tot = h('tr', { class: 'tot' }, h('td', { text: 'รวมทั้งหมด' }));
+  S.cats.forEach(function (c) { tot.appendChild(h('td', { class: 'n', text: all.tot.byCat[c.id] || 0 })); });
+  tot.appendChild(h('td', { class: 'n', text: all.tot.total })); t2.appendChild(tot);
+  p.appendChild(t2);
+
+  if (all.tot.points) { p.appendChild(h('h4', { text: 'สถานะ (จุดติดตั้ง ' + all.tot.points + ' จุด)' })); p.appendChild(statusBars(all.tot, all.tot.points)); }
+
+  // ใกล้หมดอายุ
+  var due = S.markers.filter(function (m) { var d = daysUntil(m.expire); return d !== null && d <= 60 && m.status !== 'removed'; })
+    .sort(function (a, b) { return daysUntil(a.expire) - daysUntil(b.expire); }).slice(0, 12);
+  if (due.length) {
+    p.appendChild(h('h4', { text: 'ใกล้ครบกำหนด / เกินกำหนด (≤ 60 วัน)' }));
+    var t3 = h('table', { class: 't' });
+    due.forEach(function (m) {
+      var d = daysUntil(m.expire), f = S.floors.find(function (x) { return x.id === m.floorId; });
+      t3.appendChild(h('tr', { class: 'clk', onclick: function () { FP.setFloor(m.floorId).then(function () { S.sel = new Set([m.id]); FP.emit('selection'); FP.paint(); }); } },
+        h('td', { text: (m.code || '—') + ' · ' + (f ? f.name : '') }), h('td', { class: 'n', style: { color: d < 0 ? 'var(--danger)' : 'var(--warn)' }, text: d < 0 ? 'เกิน ' + (-d) + ' ว.' : 'อีก ' + d + ' ว.' })));
+    });
+    p.appendChild(t3);
+  }
+  p.scrollTop = scroll;
+}
+FP.renderSummary = renderSummary;
+FP.todayStr = todayStr; FP.daysUntil = daysUntil;
+})();
+</script>

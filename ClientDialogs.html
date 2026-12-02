@@ -1,0 +1,1085 @@
+<script>
+/* =====================================================================
+ *  ClientDialogs – modal infrastructure + dialogs
+ *  types manager · icon library/editor (remove background) · plan import ·
+ *  replace plan/revisions · export (PNG/PDF/CSV/JSON) · summary · settings · help
+ * ===================================================================*/
+(function () {
+'use strict';
+var FP = window.FP;
+var S = FP.S, $ = FP.$, $$ = FP.$$, h = FP.h, ico = FP.ico, esc = FP.esc, api = FP.api, toast = FP.toast, STATUS = FP.STATUS, clamp = FP.clamp;
+var canEdit = FP.canEdit, isAdmin = FP.isAdmin;
+
+/* ------------------------------------------------------------- modal core */
+var modalStack = [];
+function modal(o) {
+  var root = $('#modalRoot');
+  var bodyEl = h('div', { class: 'md-b' });
+  if (o.body) { if (typeof o.body === 'string') bodyEl.innerHTML = o.body; else bodyEl.appendChild(o.body); }
+  var foot = h('div', { class: 'md-f' });
+  var m = h('div', { class: 'md', style: { '--w': (o.width || 560) + 'px' }, role: 'dialog', 'aria-modal': 'true' },
+    h('div', { class: 'md-h' }, h('span', { text: o.title || '' }), h('button', { class: 'btn sm icon x', 'aria-label': 'ปิด', onclick: function () { api_close(); } }, ico('x'))),
+    bodyEl, foot);
+  var ov = h('div', { class: 'ov', onmousedown: function (e) { if (e.target === ov && !o.sticky) api_close(); } }, m);
+  var closed = false;
+  var res = { el: ov, body: bodyEl, foot: foot, modal: m, sticky: !!o.sticky };
+  function api_close(v) {
+    if (closed) return; closed = true; ov.remove();
+    var i = modalStack.indexOf(res); if (i >= 0) modalStack.splice(i, 1);
+    if (o.onClose) o.onClose(v);
+  }
+  res.close = api_close;
+  res.setActions = function (actions) {
+    foot.innerHTML = '';
+    (actions || []).forEach(function (a) {
+      var b = h('button', { class: 'btn ' + (a.kind || ''), disabled: a.disabled, onclick: function () { var r = a.onClick ? a.onClick(b, res) : undefined; if (a.close !== false && r !== false) api_close(a.value); } }, a.icon ? ico(a.icon) : null, a.label);
+      foot.appendChild(b); a.el = b;
+    });
+    foot.hidden = !actions || !actions.length;
+  };
+  res.setActions(o.actions);
+  root.appendChild(ov); modalStack.push(res);
+  return res;
+}
+FP.modal = modal;
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape' && modalStack.length) { var top = modalStack[modalStack.length - 1]; if (!top.sticky) { top.close(); e.stopPropagation(); } }
+}, true);
+
+FP.confirmDialog = function (msg, o) {
+  o = o || {};
+  return new Promise(function (res) {
+    var done = false;
+    var m = modal({ title: o.title || 'ยืนยัน', width: 440, body: h('div', null, h('p', { style: { margin: '0 0 6px' }, text: msg }), o.note ? h('p', { class: 'muted small', text: o.note }) : null), onClose: function (v) { if (!done) res(!!v); },
+      actions: [{ label: 'ยกเลิก', value: false }, { label: o.okLabel || 'ตกลง', kind: o.danger ? 'pri' : 'pri', value: true, onClick: function () { done = true; res(true); } }] });
+  });
+};
+FP.promptDialog = function (label, value, o) {
+  o = o || {};
+  return new Promise(function (res) {
+    var done = false;
+    var inp = h('input', { type: o.type || 'text', value: value || '', step: 'any', onkeydown: function (e) { if (e.key === 'Enter') { done = true; res(inp.value); m.close(); } } });
+    var m = modal({ title: o.title || label, width: 420, body: h('div', null, h('label', { class: 'f', text: label }), inp, o.note ? h('p', { class: 'muted small', text: o.note }) : null),
+      onClose: function () { if (!done) res(null); },
+      actions: [{ label: 'ยกเลิก' }, { label: o.ok || 'ตกลง', kind: 'pri', onClick: function () { done = true; res(inp.value); } }] });
+    setTimeout(function () { inp.focus(); inp.select(); }, 30);
+  });
+};
+FP.choiceDialog = function (msg, choices) {
+  return new Promise(function (res) {
+    var done = false;
+    var m = modal({ title: msg, width: 380, onClose: function () { if (!done) res(null); },
+      body: h('div', { class: 'row wrap' }, choices.map(function (c) { return h('button', { class: 'btn pri grow', onclick: function () { done = true; res(c.v); m.close(); } }, c.label); })) });
+  });
+};
+
+/* -------------------------------------------------------------- helpers */
+var scriptCache = {};
+function loadScript(url) {
+  if (scriptCache[url]) return scriptCache[url];
+  scriptCache[url] = new Promise(function (res, rej) {
+    var s = document.createElement('script'); s.src = url; s.onload = res; s.onerror = function () { delete scriptCache[url]; rej(new Error('โหลดไลบรารีไม่สำเร็จ: ' + url)); };
+    document.head.appendChild(s);
+  });
+  return scriptCache[url];
+}
+var PDFJS_VER = '3.11.174';
+function loadPdfJs() {
+  if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions.workerSrc) return Promise.resolve(window.pdfjsLib);
+  var base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/';
+  return loadScript(base + 'pdf.min.js').then(function () {
+    var wurl = base + 'pdf.worker.min.js';
+    // ดาวน์โหลดสคริปต์ worker มาสร้างเป็น Blob (Worker ต้อง same-origin) – ถ้าไม่ได้ให้ใช้ importScripts แทน
+    return fetch(wurl).then(function (r) { if (!r.ok) throw new Error('worker ' + r.status); return r.text(); })
+      .then(function (txt) { return URL.createObjectURL(new Blob([txt], { type: 'application/javascript' })); })
+      .catch(function () { return URL.createObjectURL(new Blob(['importScripts("' + wurl + '");'], { type: 'application/javascript' })); })
+      .then(function (src) { window.pdfjsLib.GlobalWorkerOptions.workerSrc = src; return window.pdfjsLib; });
+  });
+}
+function loadJsPdf() {
+  if (window.jspdf) return Promise.resolve(window.jspdf);
+  return loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js').then(function () { return window.jspdf; });
+}
+function readFileBuf(file) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = function () { rej(new Error('อ่านไฟล์ไม่สำเร็จ')); }; r.readAsArrayBuffer(file); }); }
+function readFileUrl(file) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = function () { rej(new Error('อ่านไฟล์ไม่สำเร็จ')); }; r.readAsDataURL(file); }); }
+
+function downloadBlob(blob, name) {
+  var url = URL.createObjectURL(blob);
+  var a = h('a', { href: url, download: name, target: '_blank', rel: 'noopener' });
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 4000);
+}
+FP.downloadBlob = downloadBlob;
+function canvasBlob(cv, type, q) { return new Promise(function (res) { cv.toBlob(res, type || 'image/png', q); }); }
+function blobToDataUrl(b) { return new Promise(function (res) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.readAsDataURL(b); }); }
+function stamp() { var d = new Date(); function p(n) { return String(n).padStart(2, '0'); } return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()); }
+function safeName(s) { return String(s || 'plan').replace(/[\\\/:*?"<>|\s]+/g, '_'); }
+function thaiDate() { try { return new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' }); } catch (e) { return new Date().toISOString().slice(0, 10); } }
+
+function toCsv(rows) {
+  var q = function (v) { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return '﻿' + rows.map(function (r) { return r.map(q).join(','); }).join('\r\n');
+}
+
+/* ---------------------------------------------------------------- help */
+FP.openHelp = function () {
+  var k = function (t) { return h('span', { class: 'kbd', text: t }); };
+  var rows = [['V', 'โหมดเลือก/ย้าย'], ['H หรือ Space+ลาก', 'เลื่อนแปลน'], ['M', 'วัดระยะ'], ['L', 'ซ่อน/แสดงชื่อของจุดที่เลือก'], ['ล้อเมาส์ / pinch', 'ซูม'], ['+ / − / 0', 'ซูมเข้า / ออก / พอดีจอ'],
+    ['Delete', 'ลบจุดที่เลือก'], ['Ctrl+Z / Ctrl+Y', 'เลิกทำ / ทำซ้ำ'], ['Ctrl+C / Ctrl+V', 'คัดลอก / วาง (ข้ามชั้นได้)'], ['Ctrl+D', 'ทำซ้ำจุดที่เลือก'], ['Ctrl+A', 'เลือกทั้งหมดในชั้น'],
+    ['ลูกศร (Shift = ×10)', 'เลื่อนจุดที่เลือก'], ['Esc', 'ออกจากโหมดวาง / ยกเลิกการเลือก'], ['PgUp / PgDn', 'ไปชั้นก่อนหน้า / ถัดไป']];
+  var t = h('table', { class: 't' }); rows.forEach(function (r) { t.appendChild(h('tr', null, h('td', null, k(r[0])), h('td', { text: r[1] }))); });
+  modal({
+    title: 'วิธีใช้และคีย์ลัด', width: 620,
+    body: h('div', null,
+      h('ol', { style: { paddingLeft: '20px', lineHeight: 1.7, marginTop: 0 } },
+        h('li', { text: 'แท็บ "ชั้น / แปลน" → เพิ่มแปลน (PDF/รูป เลือกได้หลายไฟล์) แล้วตั้งชื่อ/หมุนให้ถูกแนว' }),
+        h('li', { text: 'แท็บ "อุปกรณ์" → คลิกชนิดอุปกรณ์ แล้วคลิกบนแปลนเพื่อวาง (ต่อเนื่องได้) กด Esc เมื่อเสร็จ' }),
+        h('li', { text: 'คลิกไอคอนเพื่อแก้ไขรหัส/ขนาด/สถานะ หรือลากมุมล่างขวาเพื่อปรับขนาด' }),
+        h('li', { text: 'ตั้งขนาดไอคอนทั้งชั้นและสเกลที่แท็บ "แปลนชั้นนี้" • ดูตารางที่ปุ่ม "สรุป" • ส่งออก PNG/PDF/CSV ที่ปุ่ม "ส่งออก"' }),
+        h('li', { text: 'ข้อมูลบันทึกอัตโนมัติลง Google Sheet (ชีต Markers) ทุกครั้งที่แก้ไข' })),
+      t),
+    actions: [{ label: 'ปิด', kind: 'pri' }]
+  });
+};
+
+/* ------------------------------------------------------------- settings */
+
+/* -------------------------------------------------------- summary modal */
+FP.openSummaryModal = function () {
+  var hideZero = true;
+  var body = h('div');
+  function draw() {
+    body.innerHTML = '';
+    var sm = FP.computeSummary();
+    var types = S.types.filter(function (t) { return t.active && (!hideZero || sm.tot.byType[t.id]); });
+    var cats = S.cats.map(function (c) { return { c: c, ts: types.filter(function (t) { return t.category === c.id; }) }; }).filter(function (x) { return x.ts.length; });
+    body.appendChild(h('div', { class: 'row wrap', style: { marginBottom: '10px' } },
+      h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: hideZero, onchange: function (e) { hideZero = e.target.checked; draw(); } }), 'ซ่อนชนิดที่ไม่มีจุดติดตั้ง'),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn', onclick: function () { downloadBlob(new Blob([toCsv(summaryRows(sm))], { type: 'text/csv;charset=utf-8' }), 'สรุปอุปกรณ์-' + stamp() + '.csv'); } }, ico('download'), 'CSV')));
+    var wrap = h('div', { style: { overflow: 'auto', maxHeight: '56vh', border: '1px solid var(--line)', borderRadius: '10px' } });
+    var t = h('table', { class: 't' });
+    var r1 = h('tr', null, h('th', { rowspan: 2, text: 'ชั้น' }), h('th', { rowspan: 2, text: 'กลุ่ม' }));
+    cats.forEach(function (x) { r1.appendChild(h('th', { colspan: x.ts.length, style: { textAlign: 'center', color: x.c.color }, text: x.c.name })); });
+    r1.appendChild(h('th', { rowspan: 2, class: 'n', text: 'รวม' })); t.appendChild(r1);
+    var r2 = h('tr');
+    cats.forEach(function (x) { x.ts.forEach(function (tt) { r2.appendChild(h('th', { class: 'n', style: { maxWidth: '110px', whiteSpace: 'normal', verticalAlign: 'bottom' } }, h('img', { src: (FP.ICONS.get(tt.iconId) || {}).url, style: { height: '26px', display: 'block', margin: '0 0 3px auto' } }), tt.name)); }); });
+    t.appendChild(r2);
+    sm.rows.forEach(function (r) {
+      var tr = h('tr', { class: 'clk', onclick: function () { if (r.floor.visible !== false) { FP.setFloor(r.floor.id); ov.close(); } } }, h('td', { text: r.floor.name, style: { fontWeight: 600 } }), h('td', { class: 'muted', text: r.floor.group }));
+      cats.forEach(function (x) { x.ts.forEach(function (tt) { tr.appendChild(h('td', { class: 'n', text: r.byType[tt.id] || '–' })); }); });
+      tr.appendChild(h('td', { class: 'n', style: { fontWeight: 700 }, text: r.total })); t.appendChild(tr);
+    });
+    var tot = h('tr', { class: 'tot' }, h('td', { text: 'รวมทั้งหมด' }), h('td'));
+    cats.forEach(function (x) { x.ts.forEach(function (tt) { tot.appendChild(h('td', { class: 'n', text: sm.tot.byType[tt.id] || 0 })); }); });
+    tot.appendChild(h('td', { class: 'n', text: sm.tot.total })); t.appendChild(tot);
+    wrap.appendChild(t); body.appendChild(wrap);
+    if (sm.tot.inner) body.appendChild(h('p', { class: 'muted small', text: 'ตัวเลขรวมอุปกรณ์ที่อยู่ภายในตู้ Fire Hose ด้วย (' + sm.tot.inner + ' รายการ เช่น ถังดับเพลิงในตู้) – ตั้งได้ที่ "อุปกรณ์ภายใน" ของชนิด/จุด ซึ่งต้องเลือกชนิดอุปกรณ์ให้ตรงกับชนิดที่ใช้นับ' }));
+
+    // หมวด + สถานะ
+    var t2 = h('table', { class: 't', style: { marginTop: '14px' } });
+    var hd = h('tr', null, h('th', { text: 'ชั้น' }));
+    S.cats.forEach(function (c) { hd.appendChild(h('th', { class: 'n', text: c.name })); });
+    Object.keys(STATUS).forEach(function (k) { hd.appendChild(h('th', { class: 'n', text: STATUS[k].label })); }); t2.appendChild(hd);
+    function line(label, o, strong) {
+      var tr = h('tr', { class: strong ? 'tot' : '' }, h('td', { text: label }));
+      S.cats.forEach(function (c) { tr.appendChild(h('td', { class: 'n', text: o.byCat[c.id] || 0 })); });
+      Object.keys(STATUS).forEach(function (k) { tr.appendChild(h('td', { class: 'n', text: o.byStatus[k] || 0 })); }); t2.appendChild(tr);
+    }
+    sm.rows.forEach(function (r) { line(r.floor.name, r); }); line('รวมทั้งหมด', sm.tot, true);
+    body.appendChild(h('div', { style: { overflow: 'auto', marginTop: '10px' } }, t2));
+  }
+  var ov = modal({ title: 'สรุปภาพรวมทุกชั้น', width: 1100, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
+  draw();
+};
+function summaryRows(sm) {
+  var types = S.types.filter(function (t) { return t.active; });
+  var rows = [['ชั้น', 'กลุ่ม'].concat(types.map(function (t) { return t.name; }), ['รวม'])];
+  sm.rows.forEach(function (r) { rows.push([r.floor.name, r.floor.group].concat(types.map(function (t) { return r.byType[t.id] || 0; }), [r.total])); });
+  rows.push(['รวมทั้งหมด', ''].concat(types.map(function (t) { return sm.tot.byType[t.id] || 0; }), [sm.tot.total]));
+  return rows;
+}
+
+/* =========================================================================
+ *  TYPES MANAGER
+ * =======================================================================*/
+FP.openTypesManager = function () {
+  var selCat = S.cats[0] ? S.cats[0].id : null;
+  var body = h('div');
+  var m = modal({ title: 'จัดการหมวดหมู่และชนิดอุปกรณ์', width: 920, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
+
+  function refreshAll() { FP.emit('structure'); draw(); }
+  function saveCat(c) { return api('api_saveCategory', c).then(function (cats) { S.cats = cats; refreshAll(); }).catch(function (e) { toast(e.message, 'err'); }); }
+
+  function draw() {
+    body.innerHTML = '';
+    var left = h('div', { style: { width: '250px', flex: 'none' } });
+    var right = h('div', { class: 'grow', style: { minWidth: 0 } });
+    left.appendChild(h('h4', { text: 'หมวดหมู่', style: { margin: '0 0 8px', fontSize: '12px', color: 'var(--ink2)' } }));
+    S.cats.forEach(function (c) {
+      left.appendChild(h('div', { class: 'floor-item' + (c.id === selCat ? ' on' : ''), onclick: function () { selCat = c.id; draw(); } },
+        h('span', { class: 'status-dot', style: { background: c.color, width: '12px', height: '12px' } }),
+        h('div', { class: 'grow' }, h('div', { class: 'nm', text: c.name }), h('div', { class: 'sub', text: 'รหัส ' + c.prefix + ' • ' + S.types.filter(function (t) { return t.category === c.id; }).length + ' ชนิด' }))));
+    });
+    if (isAdmin()) left.appendChild(h('button', { class: 'btn', style: { width: '100%', marginTop: '6px' }, onclick: function () { editCategory(null); } }, ico('plus'), 'เพิ่มหมวดหมู่'));
+    var cat = S.cats.find(function (c) { return c.id === selCat; });
+    if (cat) {
+      right.appendChild(h('div', { class: 'row wrap', style: { marginBottom: '10px' } },
+        h('b', { style: { fontSize: '16px' }, text: cat.name }), h('div', { class: 'spacer' }),
+        isAdmin() ? h('button', { class: 'btn sm', onclick: function () { editCategory(cat); } }, ico('edit'), 'แก้ไขหมวด') : null,
+        h('button', { class: 'btn sm pri', onclick: function () { editType(null, cat.id); } }, ico('plus'), 'เพิ่มชนิด')));
+      var types = S.types.filter(function (t) { return t.category === cat.id; });
+      var tb = h('table', { class: 't' }, h('tr', null, h('th', { text: '' }), h('th', { text: 'ชื่อชนิด' }), h('th', { class: 'n', text: 'ขนาด' }), h('th', { class: 'n', text: 'ใช้อยู่' }), h('th', { text: 'ใช้งาน' }), h('th', { text: '' })));
+      types.forEach(function (t, i) {
+        var used = S.markers.filter(function (x) { return x.typeId === t.id; }).length;
+        tb.appendChild(h('tr', null,
+          h('td', null, h('img', { src: (FP.ICONS.get(t.iconId) || {}).url, style: { height: '34px', maxWidth: '40px', objectFit: 'contain' } })),
+          h('td', null, h('b', { text: t.name }), h('div', { class: 'muted small', text: Object.keys(t.attrs || {}).filter(function (k) { return t.attrs[k]; }).map(function (k) { return k + ': ' + t.attrs[k]; }).join(' • ') })),
+          h('td', { class: 'n', text: t.size }), h('td', { class: 'n', text: used }),
+          h('td', null, h('input', { type: 'checkbox', checked: t.active, onchange: function (e) { saveType(Object.assign({}, t, { active: e.target.checked })); } })),
+          h('td', { style: { whiteSpace: 'nowrap', textAlign: 'right' } },
+            h('button', { class: 'btn sm icon', title: 'ขึ้น', disabled: i === 0, onclick: function () { swapOrder(types[i], types[i - 1]); } }, ico('up')),
+            h('button', { class: 'btn sm icon', title: 'ลง', disabled: i === types.length - 1, onclick: function () { swapOrder(types[i], types[i + 1]); } }, ico('down')),
+            h('button', { class: 'btn sm icon', title: 'แก้ไข', onclick: function () { editType(t); } }, ico('edit')),
+            h('button', { class: 'btn sm icon danger', title: 'ลบ', disabled: !isAdmin(), onclick: function () { removeType(t); } }, ico('trash')))));
+      });
+      if (!types.length) tb.appendChild(h('tr', null, h('td', { colspan: 6, class: 'muted', text: 'ยังไม่มีชนิดในหมวดนี้ – กด "เพิ่มชนิด"' })));
+      right.appendChild(tb);
+      if (cat.fields && cat.fields.length) right.appendChild(h('p', { class: 'muted small', text: 'ช่องข้อมูลประจำหมวด: ' + cat.fields.join(', ') }));
+    }
+    body.appendChild(h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '18px' } }, left, right));
+    if (!isAdmin()) body.appendChild(h('p', { class: 'muted small', text: 'การเพิ่ม/แก้หมวดหมู่และลบชนิด ต้องเป็นสิทธิ์ admin' }));
+  }
+
+  function saveType(t) {
+    return api('api_saveType', t).then(function (types) { S.types = types; refreshAll(); }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function swapOrder(a, b) {
+    var oa = a.order, ob = b.order; if (oa === ob) { ob = oa + (a.id < b.id ? 1 : -1); }
+    api('api_saveType', Object.assign({}, a, { order: ob })).then(function () { return api('api_saveType', Object.assign({}, b, { order: oa })); })
+      .then(function (types) { S.types = types; refreshAll(); }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function removeType(t) {
+    var used = S.markers.filter(function (x) { return x.typeId === t.id; }).length;
+    var others = S.types.filter(function (x) { return x.id !== t.id; });
+    if (!used) {
+      FP.confirmDialog('ลบชนิด "' + t.name + '" ?', { okLabel: 'ลบ' }).then(function (ok) { if (ok) api('api_deleteType', t.id, '').then(function (types) { S.types = types; refreshAll(); }).catch(function (e) { toast(e.message, 'err'); }); });
+      return;
+    }
+    var sel = h('select'); others.forEach(function (o) { sel.appendChild(h('option', { value: o.id, text: o.name })); });
+    var mm = modal({ title: 'ลบชนิดที่ถูกใช้งานอยู่', width: 480, body: h('div', null, h('p', { text: 'มีจุดติดตั้ง ' + used + ' จุดใช้ชนิด "' + t.name + '" – ย้ายไปใช้ชนิดนี้แทน:' }), sel),
+      actions: [{ label: 'ยกเลิก' }, { label: 'ย้ายและลบ', kind: 'pri', onClick: function (b) {
+        b.disabled = true;
+        FP.flush().then(function () { return api('api_deleteType', t.id, sel.value); }).then(function (types) { S.types = types; return api('api_getMarkers'); })
+          .then(function (ms) { S.markers = ms; FP.reindex(); refreshAll(); FP.emit('markers'); FP.paint(); mm.close(); toast('ลบและย้ายแล้ว', 'ok'); }).catch(function (e) { toast(e.message, 'err'); b.disabled = false; });
+        return false; } }] });
+  }
+
+  function editCategory(c) {
+    var name = h('input', { type: 'text', value: c ? c.name : '' }), prefix = h('input', { type: 'text', value: c ? c.prefix : '', maxlength: 6 });
+    var color = h('input', { type: 'color', value: c ? c.color : '#2563eb', style: { height: '34px', padding: '2px' } });
+    var fields = h('input', { type: 'text', value: c ? c.fields.join(', ') : '', placeholder: 'คั่นด้วยจุลภาค เช่น ขนาด, สารดับเพลิง' });
+    var mm = modal({ title: c ? 'แก้ไขหมวดหมู่' : 'เพิ่มหมวดหมู่', width: 480,
+      body: h('div', null, h('label', { class: 'f', text: 'ชื่อหมวด' }), name, h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ตัวย่อรหัส (ใช้ขึ้นต้นรหัสอัตโนมัติ)' }), prefix), h('div', null, h('label', { class: 'f', text: 'สีประจำหมวด' }), color)), h('label', { class: 'f', text: 'ช่องข้อมูลเพิ่มเติมของชนิดในหมวดนี้' }), fields),
+      actions: c ? [{ label: 'ยกเลิก' }, { label: 'ลบหมวด', kind: 'danger', onClick: function () { api('api_deleteCategory', c.id).then(function (cats) { S.cats = cats; selCat = S.cats[0] && S.cats[0].id; refreshAll(); }).catch(function (e) { toast(e.message, 'err'); }); } }, { label: 'บันทึก', kind: 'pri', onClick: function () { saveCat({ id: c.id, name: name.value, prefix: prefix.value, color: color.value, fields: fields.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean), order: c.order }); } }]
+        : [{ label: 'ยกเลิก' }, { label: 'เพิ่ม', kind: 'pri', onClick: function () { saveCat({ name: name.value, prefix: prefix.value, color: color.value, fields: fields.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean) }); } }] });
+  }
+
+  function editType(t, catId) {
+    var isNew = !t;
+    var cur = t ? JSON.parse(JSON.stringify(t)) : { category: catId, name: '', iconId: (S.types.find(function (x) { return x.category === catId; }) || {}).iconId || 'b_door_single', size: 36, color: '', attrs: {}, active: true };
+    var name = h('input', { type: 'text', value: cur.name, placeholder: 'เช่น ถังดับเพลิง ABC 15 ปอนด์' });
+    var catSel = h('select', null, S.cats.map(function (c) { return h('option', { value: c.id, text: c.name }); })); catSel.value = cur.category;
+    var iconGrid = h('div', { class: 'icon-grid', style: { maxHeight: '190px', overflow: 'auto', padding: '2px' } });
+    function drawIcons() {
+      iconGrid.innerHTML = '';
+      FP.ICONS.forEach(function (ic) {
+        iconGrid.appendChild(h('div', { class: 'icon-cell checker' + (ic.id === cur.iconId ? ' on' : ''), title: ic.name, onclick: function () { cur.iconId = ic.id; drawIcons(); drawPreview(); } }, h('img', { src: ic.url, alt: ic.name })));
+      });
+    }
+    var size = h('input', { type: 'range', min: 10, max: 160, step: 1, value: cur.size }), sizeN = h('input', { type: 'number', min: 6, max: 400, value: cur.size, style: { width: '76px' } });
+    var prev = h('div', { class: 'checker', style: { height: '120px', border: '1px solid var(--line)', borderRadius: '10px', display: 'grid', placeItems: 'center', position: 'relative', overflow: 'hidden' } });
+    function drawPreview() {
+      prev.innerHTML = ''; var ic = FP.ICONS.get(cur.iconId); if (!ic) return;
+      var px = clamp(cur.size * 1.6, 12, 110);
+      prev.appendChild(h('img', { src: ic.url, style: { maxWidth: px + 'px', maxHeight: px + 'px', objectFit: 'contain' } }));
+      prev.appendChild(h('span', { class: 'small muted', style: { position: 'absolute', right: '8px', bottom: '4px' }, text: 'ตัวอย่างขนาดสัมพัทธ์' }));
+    }
+    size.oninput = function () { cur.size = +size.value; sizeN.value = cur.size; drawPreview(); };
+    sizeN.onchange = function () { cur.size = clamp(+sizeN.value || 36, 6, 400); size.value = Math.min(160, cur.size); drawPreview(); };
+    var attrBox = h('div');
+    function drawAttrs() {
+      attrBox.innerHTML = '';
+      var c = S.cats.find(function (x) { return x.id === catSel.value; });
+      var keys = (c ? c.fields : []).slice();
+      Object.keys(cur.attrs || {}).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+      keys.forEach(function (k) {
+        attrBox.appendChild(h('div', { class: 'row', style: { marginBottom: '6px' } }, h('span', { class: 'small muted', style: { width: '140px', flex: 'none' }, text: k }),
+          h('input', { type: 'text', value: cur.attrs[k] || '', onchange: function (e) { cur.attrs[k] = e.target.value; } })));
+      });
+      var nk = h('input', { type: 'text', placeholder: 'เพิ่มชื่อช่องข้อมูล…', style: { width: '170px' } });
+      attrBox.appendChild(h('div', { class: 'row' }, nk, h('button', { class: 'btn sm', onclick: function () { var k = nk.value.trim(); if (k && !(k in cur.attrs)) { cur.attrs[k] = ''; drawAttrs(); } } }, ico('plus'), 'เพิ่มช่อง')));
+    }
+    catSel.onchange = drawAttrs;
+    var useCatColor = h('input', { type: 'checkbox', checked: !cur.color });
+    var color = h('input', { type: 'color', value: cur.color || '#2563eb', style: { height: '32px', width: '52px', padding: '2px' } });
+    var active = h('input', { type: 'checkbox', checked: cur.active !== false });
+    var hideLbl = h('input', { type: 'checkbox', checked: !!cur.hideLabel });
+    var hideFrm = h('input', { type: 'checkbox', checked: !!cur.hideFrame });
+    var lblCol = cur.labelColor || '';
+    var lblField = FP.colorField(lblCol, '#111827', function (v) { lblCol = v; }, { palette: ['#111827', '#dc2626', '#ea580c', '#16a34a', '#2563eb', '#7c3aed', '#db2777', '#ffffff'] });
+    var desc = h('textarea', { rows: 2, placeholder: 'คำอธิบายสั้น ๆ ที่ผู้ชมเห็นในการ์ดรายละเอียด เช่น ตู้เก็บสายดับเพลิงพร้อมอุปกรณ์ประจำตู้', value: cur.desc || '' }); desc.value = cur.desc || '';
+    var ctList = (cur.contents || []).map(function (c) { return Object.assign({}, c); });
+    var ctEd = FP.contentsEditor(ctList, function (l) { ctList = l; });
+    drawIcons(); drawPreview(); drawAttrs();
+    var b = h('div', null,
+      h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ชื่อชนิด' }), name), h('div', null, h('label', { class: 'f', text: 'หมวดหมู่' }), catSel)),
+      h('label', { class: 'f', text: 'ไอคอน' }), iconGrid,
+      h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn sm', onclick: function () { FP.openIconEditor(function (ic) { cur.iconId = ic.id; drawIcons(); drawPreview(); }); } }, ico('plus'), 'เพิ่มไอคอนใหม่ / ถอดพื้นหลัง'), h('button', { class: 'btn sm', onclick: function () { var r0 = FP.ICONS.get(cur.iconId); if (!r0) return toast('เลือกไอคอนก่อน', 'err'); FP.openIconEditor(function () { drawIcons(); drawPreview(); }, { replace: r0 }); } }, ico('edit'), 'เปลี่ยนภาพไอคอนที่เลือก')),
+      h('label', { class: 'f', text: 'ขนาดเริ่มต้นของชนิดนี้ (หน่วย – ด้านยาวของแปลน = 2000)' }), h('div', { class: 'row' }, size, sizeN), h('div', { style: { marginTop: '8px' } }, prev),
+      h('label', { class: 'f', text: 'ข้อมูลของชนิดนี้ (แสดงในแผงคุณสมบัติ/รายงาน)' }), attrBox,
+      h('label', { class: 'row small', style: { marginTop: '10px' } }, hideLbl, 'ซ่อนชื่อ/รหัสใต้ไอคอนของชนิดนี้ (ค่าเริ่มต้น – แต่ละจุดเลือกแสดง/ซ่อนเองได้)'),
+      h('label', { class: 'row small', style: { marginTop: '6px' } }, hideFrm, 'ซ่อนกรอบสีรอบไอคอนของชนิดนี้ (ค่าเริ่มต้น – แต่ละจุดเลือกเองได้)'),
+      h('div', { class: 'row wrap', style: { marginTop: '10px' } }, h('label', { class: 'row small' }, useCatColor, 'ใช้สีตามหมวด'), color, h('div', { class: 'spacer' }), h('label', { class: 'row small' }, active, 'เปิดใช้งาน')),
+      h('label', { class: 'f', text: 'สีของรหัส/ชื่อใต้ไอคอนของชนิดนี้ (แต่ละจุดเลือกสีเองได้)' }), lblField,
+      h('label', { class: 'f', text: 'คำอธิบายชนิดอุปกรณ์ (แสดงให้ผู้ชม)' }), desc,
+      h('label', { class: 'f', text: 'อุปกรณ์ภายใน (เช่น ตู้ Fire Hose → ถังดับเพลิง / ขวาน / หัวฉีด)' }), ctEd);
+    color.oninput = function () { useCatColor.checked = false; };
+    var mm = modal({ title: isNew ? 'เพิ่มชนิดอุปกรณ์' : 'แก้ไขชนิดอุปกรณ์', width: 640, body: b,
+      actions: [{ label: 'ยกเลิก' }, { label: 'บันทึก', kind: 'pri', onClick: function (btn) {
+        if (!name.value.trim()) { toast('กรุณาใส่ชื่อชนิด', 'err'); return false; }
+        btn.disabled = true;
+        var payload = { id: cur.id, category: catSel.value, name: name.value.trim(), iconId: cur.iconId, size: cur.size, color: useCatColor.checked ? '' : color.value, attrs: cur.attrs, active: active.checked, hideLabel: hideLbl.checked, hideFrame: hideFrm.checked, labelColor: lblCol, desc: desc.value.trim(), contents: ctList, order: t ? t.order : undefined };
+        api('api_saveType', payload).then(function (types) { S.types = types; selCat = catSel.value; refreshAll(); mm.close(); toast('บันทึกแล้ว', 'ok'); }).catch(function (e) { toast(e.message, 'err'); btn.disabled = false; });
+        return false;
+      } }] });
+  }
+  draw();
+};
+
+/* =========================================================================
+ *  ICON LIBRARY + EDITOR (ถอดพื้นหลัง)
+ * =======================================================================*/
+FP.openIconLibrary = function () {
+  var body = h('div');
+  function draw() {
+    body.innerHTML = '';
+    body.appendChild(h('div', { class: 'row wrap', style: { marginBottom: '10px' } },
+      h('span', { class: 'muted small grow', text: 'ไอคอนที่ฝังในแอปมีพื้นหลังโปร่งใสแล้ว ส่วนไอคอนที่เพิ่มเองจะถูกเก็บในโฟลเดอร์ Drive' }),
+      h('button', { class: 'btn pri', onclick: function () { FP.openIconEditor(function () { draw(); }); } }, ico('plus'), 'เพิ่มไอคอน / ถอดพื้นหลัง')));
+    var grid = h('div', { class: 'icon-grid' });
+    FP.ICONS.forEach(function (ic) {
+      var used = S.types.filter(function (t) { return t.iconId === ic.id; }).length, over = !ic.builtin && !!ic.orig;
+      var cell = h('div', { class: 'icon-cell checker', title: ic.name }, h('img', { src: ic.url, alt: ic.name }), h('div', { class: 'nm', style: { background: 'rgba(255,255,255,.85)', borderRadius: '4px' }, text: ic.name + (over ? ' • เปลี่ยนภาพแล้ว' : '') + (used ? ' • ใช้ ' + used : '') }));
+      if (canEdit()) cell.appendChild(h('button', { class: 'btn sm icon', style: { position: 'absolute', top: '3px', left: '3px' }, title: 'เปลี่ยนภาพไอคอนนี้', 'aria-label': 'เปลี่ยนภาพไอคอน', onclick: function (e) { e.stopPropagation(); FP.openIconEditor(function () { draw(); }, { replace: ic }); } }, ico('edit')));
+      if (over && canEdit()) cell.appendChild(h('button', { class: 'btn sm icon', style: { position: 'absolute', top: '3px', right: '3px' }, title: 'คืนค่าเดิม (ใช้ภาพที่มากับแอป)', 'aria-label': 'คืนค่าเดิม', onclick: function (e) { e.stopPropagation(); FP.confirmDialog('คืนภาพเดิมของ "' + ic.orig.name + '" ?', { okLabel: 'คืนค่าเดิม' }).then(function (ok) { if (ok) api('api_restoreIcon', ic.id).then(function () { FP.ICONS.set(ic.id, ic.orig); FP.emit('structure'); FP.paint(); draw(); toast('คืนภาพเดิมแล้ว', 'ok'); }).catch(function (er) { toast(er.message, 'err'); }); }); } }, ico('undo')));
+      if (!ic.builtin && !over && isAdmin()) cell.appendChild(h('button', { class: 'btn sm icon danger', style: { position: 'absolute', top: '3px', right: '3px' }, title: 'ลบไอคอน', onclick: function (e) { e.stopPropagation(); FP.confirmDialog('ลบไอคอน "' + ic.name + '" ?', { okLabel: 'ลบ' }).then(function (ok) { if (ok) api('api_deleteIcon', ic.id).then(function () { FP.ICONS.delete(ic.id); draw(); }).catch(function (er) { toast(er.message, 'err'); }); }); } }, ico('x')));
+      grid.appendChild(cell);
+    });
+    body.appendChild(grid);
+  }
+  modal({ title: 'คลังไอคอน', width: 760, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
+  draw();
+};
+
+/**
+ * ตัวแก้ไขไอคอน: อัปโหลดรูป → ถอดพื้นหลังอัตโนมัติ (flood-fill จากขอบ / ลบทั้งภาพ) → แปรงลบ/กู้คืน → บันทึกเป็น PNG โปร่งใส
+ */
+FP.openIconEditor = function (onSaved, opts) {
+  var MAXS = 640, rep = opts && opts.replace || null;   // rep = ไอคอนเดิมที่จะเปลี่ยนภาพ (คงรหัสไว้ ชนิด/จุดที่ใช้อยู่เปลี่ยนตาม)
+  var orig = null, W = 0, H = 0;           // ImageData ต้นฉบับ
+  var hard = null;                          // Uint8Array 0/255 จากอัลกอริทึมอัตโนมัติ
+  var manual = null;                        // Int8Array  -1 ลบ / +1 กู้คืน
+  var bg = [255, 255, 255];
+  var P = { mode: 'edge', tol: 30, erode: 1, feather: 1, largest: true, brush: 'erase', brushSize: 18 };
+  var tool = 'brush';                       // 'brush' | 'pick'
+
+  var file = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  var pv = h('canvas', { class: 'checker', style: { maxWidth: '100%', maxHeight: '420px', border: '1px solid var(--line)', borderRadius: '10px', cursor: 'crosshair', touchAction: 'none' } });
+  var pvCtx = pv.getContext('2d', { willReadFrequently: true });
+  var nameIn = h('input', { type: 'text', placeholder: 'ชื่อไอคอน เช่น ถังดับเพลิง ABC 15 ปอนด์', value: rep ? rep.name : '' });
+  var info = h('div', { class: 'muted small' });
+  var ctrl = h('div');
+  var area = h('div', { class: 'dropzone', onclick: function () { file.click(); } }, h('div', { style: { fontSize: '30px' }, text: '🖼️' }), h('div', { text: 'คลิกหรือลากรูปมาวาง (PNG / JPG / WebP / SVG)' }), h('div', { class: 'small', text: 'ระบบจะถอดพื้นหลังให้อัตโนมัติ แล้วปรับแต่งเองได้' }));
+  area.addEventListener('dragover', function (e) { e.preventDefault(); area.classList.add('over'); });
+  area.addEventListener('dragleave', function () { area.classList.remove('over'); });
+  area.addEventListener('drop', function (e) { e.preventDefault(); area.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+  file.onchange = function () { if (file.files[0]) load(file.files[0]); };
+  var work = h('div', { hidden: true });
+  var repUsed = rep ? S.types.filter(function (t) { return t.iconId === rep.id; }) : [];
+  var repBox = rep ? h('div', { class: 'row', style: { gap: '12px', padding: '10px', border: '1px solid var(--line)', borderRadius: '12px', background: 'var(--panel2)', marginBottom: '10px' } },
+    h('div', { class: 'checker', style: { borderRadius: '10px', lineHeight: 0, padding: '4px', flex: 'none' } }, h('img', { src: rep.url, alt: rep.name, style: { height: '64px', maxWidth: '120px', objectFit: 'contain' } })),
+    h('div', { class: 'small' }, h('b', { text: 'ภาพปัจจุบัน: ' + rep.name }), h('div', { class: 'muted', text: 'เลือกรูปใหม่ด้านล่างเพื่อแทนภาพนี้ – ภาพเดิมจะถูกลบ' + (rep.builtin || rep.orig ? ' (ไอคอนที่มากับแอปคืนค่าเดิมได้ภายหลัง)' : '') }),
+      h('div', { class: 'muted', text: repUsed.length ? 'ชนิดที่ใช้ไอคอนนี้ ' + repUsed.length + ' ชนิด (' + repUsed.slice(0, 3).map(function (t) { return t.name; }).join(', ') + (repUsed.length > 3 ? '…' : '') + ') จะเปลี่ยนภาพตามทั้งหมด รวมทุกจุดบนแปลน' : 'ยังไม่มีชนิดใช้ไอคอนนี้' }))) : null;
+  var body = h('div', null, file, repBox, area, work);
+  var saveBtn;
+  var mm = modal({ title: rep ? 'เปลี่ยนภาพไอคอน' : 'เพิ่มไอคอน / ถอดพื้นหลัง', width: 860, body: body, actions: [{ label: 'ยกเลิก' }, { label: rep ? 'บันทึกภาพใหม่' : 'บันทึกไอคอน', kind: 'pri', disabled: true, onClick: function (b) { save(b); return false; } }] });
+  saveBtn = mm.foot.querySelector('.btn.pri');
+
+  function load(f) {
+    readFileUrl(f).then(FP.loadImage).then(function (im) {
+      var sc = Math.min(1, MAXS / Math.max(im.naturalWidth || im.width || 300, im.naturalHeight || im.height || 300));
+      W = Math.max(8, Math.round((im.naturalWidth || im.width || 300) * sc)); H = Math.max(8, Math.round((im.naturalHeight || im.height || 300) * sc));
+      var c = document.createElement('canvas'); c.width = W; c.height = H; var cx = c.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(im, 0, 0, W, H);
+      orig = cx.getImageData(0, 0, W, H);
+      manual = new Int8Array(W * H);
+      pv.width = W; pv.height = H;
+      nameIn.value = nameIn.value || f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+      bg = autoBg();
+      area.hidden = true; work.hidden = false; buildControls(); recompute(); saveBtn.disabled = false;
+    }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function autoBg() {
+    // เฉลี่ยสีจากมุมทั้งสี่ (บริเวณ 5x5)
+    var d = orig.data, s = [0, 0, 0], n = 0, k = Math.min(5, W, H);
+    [[0, 0], [W - k, 0], [0, H - k], [W - k, H - k]].forEach(function (c) {
+      for (var y = 0; y < k; y++) for (var x = 0; x < k; x++) { var i = ((c[1] + y) * W + c[0] + x) * 4; if (d[i + 3] < 20) continue; s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; n++; }
+    });
+    return n ? s.map(function (v) { return Math.round(v / n); }) : [255, 255, 255];
+  }
+  function dist(i) { var d = orig.data; return Math.max(Math.abs(d[i] - bg[0]), Math.abs(d[i + 1] - bg[1]), Math.abs(d[i + 2] - bg[2])); }
+
+  function computeHard() {
+    var N = W * H, d = orig.data, isBg = new Uint8Array(N), tol = P.tol;
+    var cand = new Uint8Array(N);
+    for (var p = 0; p < N; p++) { var i = p * 4; cand[p] = (d[i + 3] < 16 || dist(i) <= tol) ? 1 : 0; }
+    if (P.mode === 'global') { isBg = cand; }
+    else {
+      var q = new Int32Array(N), qh = 0, qt = 0;
+      function push(p) { if (cand[p] && !isBg[p]) { isBg[p] = 1; q[qt++] = p; } }
+      for (var x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+      for (var y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+      while (qh < qt) {
+        var c = q[qh++], cx = c % W;
+        if (cx > 0) push(c - 1); if (cx < W - 1) push(c + 1); if (c >= W) push(c - W); if (c < N - W) push(c + W);
+      }
+    }
+    var fg = new Uint8Array(N); for (var k = 0; k < N; k++) fg[k] = isBg[k] ? 0 : 255;
+    if (P.largest) fg = keepLargest(fg);
+    hard = fg;
+  }
+  function keepLargest(fg) {
+    var N = W * H, lab = new Int32Array(N), best = 0, bestN = 0, cur = 0, q = new Int32Array(N);
+    for (var s = 0; s < N; s++) {
+      if (!fg[s] || lab[s]) continue;
+      cur++; var qh = 0, qt = 0; q[qt++] = s; lab[s] = cur; var cnt = 0;
+      while (qh < qt) {
+        var c = q[qh++]; cnt++; var cx = c % W;
+        if (cx > 0 && fg[c - 1] && !lab[c - 1]) { lab[c - 1] = cur; q[qt++] = c - 1; }
+        if (cx < W - 1 && fg[c + 1] && !lab[c + 1]) { lab[c + 1] = cur; q[qt++] = c + 1; }
+        if (c >= W && fg[c - W] && !lab[c - W]) { lab[c - W] = cur; q[qt++] = c - W; }
+        if (c < N - W && fg[c + W] && !lab[c + W]) { lab[c + W] = cur; q[qt++] = c + W; }
+      }
+      if (cnt > bestN) { bestN = cnt; best = cur; }
+    }
+    var out = new Uint8Array(N); for (var i = 0; i < N; i++) out[i] = lab[i] === best ? 255 : 0; return out;
+  }
+  function finalAlpha() {
+    var N = W * H, a = new Float32Array(N);
+    for (var i = 0; i < N; i++) { var v = hard[i] ? 1 : 0; if (manual[i] > 0) v = 1; else if (manual[i] < 0) v = 0; a[i] = v; }
+    for (var e = 0; e < P.erode; e++) {
+      var b = new Float32Array(a);
+      for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+        var p = y * W + x; if (!a[p]) continue;
+        if (x === 0 || y === 0 || x === W - 1 || y === H - 1 || !a[p - 1] || !a[p + 1] || !a[p - W] || !a[p + W]) b[p] = 0;
+      }
+      a = b;
+    }
+    for (var r = 0; r < P.feather; r++) {
+      var t = new Float32Array(N);
+      for (var y2 = 0; y2 < H; y2++) for (var x2 = 0; x2 < W; x2++) {
+        var s = 0, c = 0;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) { var xx = x2 + dx, yy = y2 + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; s += a[yy * W + xx]; c++; }
+        t[y2 * W + x2] = s / c;
+      }
+      a = t;
+    }
+    return a;
+  }
+  function render() {
+    var a = finalAlpha(), out = pvCtx.createImageData(W, H), d = orig.data;
+    for (var i = 0, N = W * H; i < N; i++) { out.data[i * 4] = d[i * 4]; out.data[i * 4 + 1] = d[i * 4 + 1]; out.data[i * 4 + 2] = d[i * 4 + 2]; out.data[i * 4 + 3] = Math.round(a[i] * Math.min(255, d[i * 4 + 3]) ); }
+    pvCtx.putImageData(out, 0, 0);
+    return out;
+  }
+  var rt; function recompute() { clearTimeout(rt); rt = setTimeout(function () { computeHard(); render(); info.textContent = 'พื้นหลังที่ตรวจพบ: rgb(' + bg.join(',') + ') • ' + W + '×' + H + ' px'; }, 20); }
+
+  function slider(label, key, min, max, step, onchg, fmt) {
+    var v = h('span', { class: 'small muted', text: fmt ? fmt(P[key]) : P[key] });
+    var r = h('input', { type: 'range', min: min, max: max, step: step, value: P[key], oninput: function () { P[key] = +r.value; v.textContent = fmt ? fmt(P[key]) : P[key]; (onchg || recompute)(); } });
+    return h('div', null, h('div', { class: 'row' }, h('label', { class: 'f grow', style: { margin: '8px 0 2px' }, text: label }), v), r);
+  }
+  function buildControls() {
+    work.innerHTML = '';
+    var modeSeg = h('div', { class: 'seg' },
+      h('button', { class: P.mode === 'edge' ? 'on' : '', text: 'ลบจากขอบ (แนะนำ)', onclick: function () { P.mode = 'edge'; buildControls(); recompute(); } }),
+      h('button', { class: P.mode === 'global' ? 'on' : '', text: 'ลบสีนี้ทั้งภาพ', onclick: function () { P.mode = 'global'; buildControls(); recompute(); } }));
+    var swatch = h('span', { style: { display: 'inline-block', width: '22px', height: '22px', borderRadius: '5px', border: '1px solid #cbd5e1', background: 'rgb(' + bg.join(',') + ')', verticalAlign: 'middle' } });
+    var brushSeg = h('div', { class: 'seg' },
+      h('button', { class: tool === 'brush' && P.brush === 'erase' ? 'on' : '', text: 'แปรงลบ', onclick: function () { tool = 'brush'; P.brush = 'erase'; buildControls(); } }),
+      h('button', { class: tool === 'brush' && P.brush === 'restore' ? 'on' : '', text: 'แปรงกู้คืน', onclick: function () { tool = 'brush'; P.brush = 'restore'; buildControls(); } }),
+      h('button', { class: tool === 'pick' ? 'on' : '', text: 'หยดสีพื้นหลัง', onclick: function () { tool = 'pick'; buildControls(); } }));
+    var left = h('div', { class: 'grow', style: { textAlign: 'center', minWidth: 0 } }, h('div', { class: 'checker', style: { display: 'inline-block', borderRadius: '10px', lineHeight: 0 } }, pv), info);
+    var right = h('div', { style: { width: '270px', flex: 'none' } },
+      h('label', { class: 'f', text: 'ชื่อไอคอน' }), nameIn,
+      h('label', { class: 'f', text: 'วิธีถอดพื้นหลัง' }), modeSeg,
+      h('div', { class: 'row', style: { marginTop: '8px' } }, swatch, h('span', { class: 'small muted', text: 'สีพื้นหลัง' }), h('button', { class: 'btn sm', onclick: function () { bg = autoBg(); buildControls(); recompute(); } }, 'ตรวจจับใหม่')),
+      slider('ความไวสี (tolerance)', 'tol', 0, 120, 1), slider('กินขอบ (px) – ลดขอบขาว', 'erode', 0, 4, 1), slider('ความนุ่มขอบ', 'feather', 0, 3, 1),
+      h('label', { class: 'row small', style: { marginTop: '8px' } }, h('input', { type: 'checkbox', checked: P.largest, onchange: function (e) { P.largest = e.target.checked; recompute(); } }), 'เก็บเฉพาะชิ้นที่ใหญ่ที่สุด (ตัดเศษ)'),
+      h('label', { class: 'f', text: 'แต่งด้วยมือ' }), brushSeg, slider('ขนาดแปรง', 'brushSize', 4, 80, 1, function () { }, function (v) { return v + ' px'; }),
+      h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn sm', onclick: function () { manual.fill(0); render(); } }, 'ล้างการแต่งด้วยมือ'), h('button', { class: 'btn sm', onclick: function () { area.hidden = false; work.hidden = true; file.value = ''; saveBtn.disabled = true; } }, 'เลือกรูปอื่น')));
+    work.appendChild(h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' } }, left, right));
+  }
+
+  // brush / picker
+  var painting = false;
+  function pt(e) { var r = pv.getBoundingClientRect(); return { x: Math.floor((e.clientX - r.left) * W / r.width), y: Math.floor((e.clientY - r.top) * H / r.height) }; }
+  function paintAt(p) {
+    var rad = P.brushSize, val = P.brush === 'erase' ? -1 : 1, r2 = rad * rad;
+    for (var y = Math.max(0, p.y - rad); y <= Math.min(H - 1, p.y + rad); y++) for (var x = Math.max(0, p.x - rad); x <= Math.min(W - 1, p.x + rad); x++) { if ((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y) <= r2) manual[y * W + x] = val; }
+  }
+  pv.addEventListener('pointerdown', function (e) {
+    if (!orig) return; var p = pt(e);
+    if (tool === 'pick') { var i = (p.y * W + p.x) * 4; bg = [orig.data[i], orig.data[i + 1], orig.data[i + 2]]; tool = 'brush'; buildControls(); recompute(); return; }
+    painting = true; try { pv.setPointerCapture(e.pointerId); } catch (er) { } paintAt(p); render();
+  });
+  pv.addEventListener('pointermove', function (e) { if (painting) { paintAt(pt(e)); if (!pv._raf) pv._raf = requestAnimationFrame(function () { pv._raf = 0; render(); }); } });
+  pv.addEventListener('pointerup', function () { painting = false; });
+
+  function save(btn) {
+    var out = render();
+    var tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; tmp.getContext('2d').putImageData(out, 0, 0);
+    // crop
+    var minx = W, miny = H, maxx = 0, maxy = 0, d = out.data;
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 10) { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; }
+    if (maxx <= minx || maxy <= miny) { toast('ไม่เหลือส่วนของภาพ – ลองปรับความไวสี', 'err'); return; }
+    var pad = 2, cw = maxx - minx + 1 + pad * 2, chh = maxy - miny + 1 + pad * 2;
+    var sc = Math.min(1, 320 / Math.max(cw, chh));
+    var fin = document.createElement('canvas'); fin.width = Math.max(1, Math.round(cw * sc)); fin.height = Math.max(1, Math.round(chh * sc));
+    var fx = fin.getContext('2d'); fx.imageSmoothingQuality = 'high'; fx.drawImage(tmp, minx - pad, miny - pad, cw, chh, 0, 0, fin.width, fin.height);
+    var nm = nameIn.value.trim() || 'ไอคอนใหม่';
+    btn.disabled = true;
+    (rep ? api('api_replaceIcon', rep.id, nm, fin.toDataURL('image/png')) : api('api_addIcon', nm, fin.toDataURL('image/png'))).then(function (ic) {
+      var rec = FP.registerIcon({ id: ic.id, name: ic.name, url: ic.dataUrl }, false);
+      if (rep) { FP.emit('structure'); FP.paint(); }
+      toast(rep ? 'เปลี่ยนภาพไอคอนแล้ว' : 'บันทึกไอคอนแล้ว', 'ok'); mm.close();
+      if (onSaved) setTimeout(function () { onSaved(rec); }, 50);
+    }).catch(function (e) { toast(e.message, 'err'); btn.disabled = false; });
+  }
+};
+
+/* =========================================================================
+ *  PLAN IMPORT / REPLACE / REVISIONS
+ * =======================================================================*/
+function guessName(fn) {
+  var s = fn.replace(/\.[^.]+$/, '').replace(/^[0-9a-f]{8}-/i, ''), m;
+  if ((m = /1FL0?(\d+)/i.exec(s))) return 'ชั้น ' + m[1];
+  if (/SITE/i.test(s) && (m = /LEVEL[_\- ]*([G\d]+)/i.exec(s))) return 'ผังบริเวณ ชั้น ' + m[1].toUpperCase();
+  if ((m = /LEVEL[_\- ]*([G\d]+)/i.exec(s))) return 'ชั้น ' + m[1].toUpperCase();
+  if ((m = /(?:^|[_\- ])FL[_\- ]?([G\d]+)/i.exec(s))) return 'ชั้น ' + m[1].toUpperCase();
+  if ((m = /(\d)A_?$/i.exec(s))) return 'ชั้น ' + m[1] + 'A';
+  return s.replace(/[_]+/g, ' ');
+}
+function guessGroup(fn) {
+  if (/CTPH/i.test(fn)) return 'CTPH';
+  if (/SITE/i.test(fn)) return 'Site Plan';
+  if (/(^|[_\-])FL[_\- ]?[G\d]/i.test(fn)) return 'HYI';
+  if (/\dA_?\.[a-z]+$/i.test(fn)) return 'A';
+  return '';
+}
+function guessRot(fn) {
+  return (typeof FP.GUESS_ROT === 'function') ? FP.GUESS_ROT(fn) : 0;
+}
+/* ไฟล์ CTPH / FL_ / SITE PLAN ตัวหนังสือบนแปลนอ่านจากบนลงล่าง = แปลนถูกวางหมุนตามเข็ม 90° → หมุนทวนเข็ม 90° (=270°) จึงตั้งตรง */
+FP.GUESS_ROT = function (fn) { return (/CTPH|SITE_PLAN|(^|[_\-])FL[_\- ]?[G\d]/i.test(fn)) ? 270 : 0; };
+
+/** เรนเดอร์ไฟล์ PDF/รูป → [{name, dataUrl, w, h, thumb}] */
+function fileToPages(file, onProgress) {
+  var out = [];
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    return Promise.all([loadPdfJs(), readFileBuf(file)]).then(function (r) {
+      return r[0].getDocument({ data: r[1] }).promise.then(function (doc) {
+        var chain = Promise.resolve();
+        var n = Math.min(doc.numPages, 40);
+        for (var pn = 1; pn <= n; pn++) (function (pn) {
+          chain = chain.then(function () { return doc.getPage(pn); }).then(function (page) {
+            var v1 = page.getViewport({ scale: 1 });
+            var sc = Math.min(4, 3000 / Math.max(v1.width, v1.height));
+            var vp = page.getViewport({ scale: sc });
+            var c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            var cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+            return page.render({ canvasContext: cx, viewport: vp }).promise.then(function () {
+              out.push(finishCanvas(c, file.name, doc.numPages > 1 ? pn : 0)); if (onProgress) onProgress(out.length, n);
+            });
+          });
+        })(pn);
+        return chain.then(function () { return out; });
+      });
+    });
+  }
+  return readFileUrl(file).then(FP.loadImage).then(function (im) {
+    var W0 = im.naturalWidth || im.width, H0 = im.naturalHeight || im.height, sc = Math.min(1, 4000 / Math.max(W0, H0));
+    var c = document.createElement('canvas'); c.width = Math.round(W0 * sc); c.height = Math.round(H0 * sc);
+    var cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(im, 0, 0, c.width, c.height);
+    return [finishCanvas(c, file.name, 0)];
+  });
+}
+function finishCanvas(c, fname, pageNo) {
+  var q = 0.88, data = c.toDataURL('image/jpeg', q);
+  while (data.length > 7.5e6 && q > 0.4) { q -= 0.12; data = c.toDataURL('image/jpeg', q); }
+  var t = document.createElement('canvas'), sc = 140 / Math.max(c.width, c.height); t.width = Math.round(c.width * sc); t.height = Math.round(c.height * sc);
+  t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  var nm = guessName(fname) + (pageNo ? ' (หน้า ' + pageNo + ')' : '');
+  return { fname: fname, name: nm, group: guessGroup(fname), rot: guessRot(fname), dataUrl: data, w: c.width, h: c.height, thumb: t.toDataURL('image/jpeg', 0.7) };
+}
+
+FP.openPlanImport = function () {
+  var items = [];
+  var file = h('input', { type: 'file', accept: '.pdf,application/pdf,image/*', multiple: true, style: { display: 'none' } });
+  var list = h('div'), prog = h('div', { class: 'prog', hidden: true }, h('i')), status = h('div', { class: 'muted small', style: { marginTop: '6px' } });
+  var sharedGroup = h('input', { type: 'text', placeholder: 'ตั้งกลุ่มให้ทุกแปลน (ไม่บังคับ)', style: { maxWidth: '260px' } });
+  var drop = h('div', { class: 'dropzone', onclick: function () { file.click(); } }, h('div', { style: { fontSize: '30px' }, text: '📄' }), h('div', { text: 'คลิกหรือลากไฟล์แปลนมาวาง (PDF / PNG / JPG) – เลือกได้หลายไฟล์' }), h('div', { class: 'small', text: 'PDF จะถูกแปลงเป็นภาพในเบราว์เซอร์ก่อนอัปโหลดขึ้น Google Drive' }));
+  drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
+  drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); addFiles(Array.from(e.dataTransfer.files)); });
+  file.onchange = function () { addFiles(Array.from(file.files)); file.value = ''; };
+  var busy = false;
+
+  function addFiles(files) {
+    files = files.filter(function (f) { return /\.pdf$|^image\//i.test(f.name) || /^image\//.test(f.type); });
+    if (!files.length) return;
+    busy = true; update();
+    var chain = Promise.resolve();
+    files.sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
+    files.forEach(function (f, i) {
+      chain = chain.then(function () { status.textContent = 'กำลังแปลงไฟล์ ' + (i + 1) + '/' + files.length + ': ' + f.name; return fileToPages(f); })
+        .then(function (pages) { pages.forEach(function (p) { p.on = true; items.push(p); }); drawList(); })
+        .catch(function (e) { toast(f.name + ': ' + e.message, 'err'); });
+    });
+    chain.then(function () { busy = false; status.textContent = ''; update(); });
+  }
+  function drawList() {
+    list.innerHTML = '';
+    items.forEach(function (it, i) {
+      var rot = h('select', { class: 'rotsel', onchange: function (e) { it.rot = +e.target.value; thumb.style.transform = 'rotate(' + it.rot + 'deg)'; } }, [0, 90, 180, 270].map(function (d) { return h('option', { value: d, text: 'หมุน ' + d + '°' + (d === 90 ? ' (ตามเข็ม)' : d === 270 ? ' (ทวนเข็ม)' : '') }); }));
+      rot.value = it.rot;
+      var thumb = h('img', { src: it.thumb, style: { transform: 'rotate(' + it.rot + 'deg)', transition: 'transform .15s' } });
+      list.appendChild(h('div', { class: 'plan-row' },
+        h('div', { style: { width: '64px', height: '64px', overflow: 'hidden', display: 'grid', placeItems: 'center', background: '#fff', border: '1px solid var(--line)', borderRadius: '6px' } }, thumb),
+        h('div', null, h('input', { type: 'text', value: it.name, onchange: function (e) { it.name = e.target.value; } }), h('input', { type: 'text', value: it.group, placeholder: 'กลุ่ม/อาคาร', style: { marginTop: '4px', height: '28px' }, onchange: function (e) { it.group = e.target.value; } }), h('div', { class: 'small muted', text: it.fname + ' • ' + it.w + '×' + it.h }) ),
+        rot,
+        h('button', { class: 'btn sm icon', title: 'เอาออก', onclick: function () { items.splice(i, 1); drawList(); update(); } }, ico('x'))));
+    });
+    update();
+  }
+  var upBtn;
+  function update() { if (upBtn) { upBtn.disabled = busy || !items.length; upBtn.lastChild.textContent = items.length ? 'อัปโหลด ' + items.length + ' แปลน' : 'อัปโหลด'; } }
+
+  var body = h('div', null, file, drop,
+    h('div', { class: 'row wrap', style: { marginTop: '10px' } }, sharedGroup, h('button', { class: 'btn sm', onclick: function () { items.forEach(function (it) { it.group = sharedGroup.value; }); drawList(); } }, 'ใช้กับทุกแปลน'),
+      h('button', { class: 'btn sm', onclick: function () { items.forEach(function (it) { it.rot = (it.rot + 90) % 360; }); drawList(); } }, ico('rotcw'), 'หมุนทุกแปลน 90°')),
+    status, list, prog,
+    h('p', { class: 'muted small', text: 'ชื่อชั้นและการหมุนเป็นค่าที่เดาจากชื่อไฟล์ – แก้ไขได้ทั้งตอนนี้และภายหลัง (แท็บ "แปลนชั้นนี้"). การหมุนไม่ได้แก้ไฟล์ภาพ จึงปรับเปลี่ยนได้ตลอด' }));
+  var mm = modal({ title: 'เพิ่มแปลน / นำเข้าหลายไฟล์', width: 780, sticky: true, body: body,
+    actions: [{ label: 'ปิด' }, { label: 'อัปโหลด', kind: 'pri', icon: 'upload', disabled: true, onClick: function (b) { upload(b); return false; } }] });
+  upBtn = mm.foot.querySelector('.btn.pri'); upBtn.appendChild(document.createTextNode(''));
+  upBtn.innerHTML = ''; upBtn.appendChild(ico('upload')); upBtn.appendChild(document.createElement('span')); upBtn.lastChild.textContent = 'อัปโหลด';
+  update();
+
+  function upload(btn) {
+    var todo = items.filter(function (i) { return i.on !== false; });
+    if (!todo.length) return;
+    busy = true; btn.disabled = true; prog.hidden = false; var bar = prog.firstChild;
+    var created = [], doneItems = [], chain = Promise.resolve();
+    todo.forEach(function (it, i) {
+      chain = chain.then(function () {
+        status.textContent = 'กำลังอัปโหลด ' + (i + 1) + '/' + todo.length + ': ' + it.name; bar.style.width = (i / todo.length * 100) + '%';
+        return api('api_addFloor', { name: it.name, group: it.group, rot: it.rot, image: it.dataUrl, width: it.w, height: it.h });
+      }).then(function (f) { created.push(f); doneItems.push(it); S.floors.push(f); FP.emit('structure'); });
+    });
+    chain.then(function () {
+      bar.style.width = '100%'; toast('เพิ่มแปลนแล้ว ' + created.length + ' ชั้น', 'ok'); mm.close();
+      if (created[0]) FP.setFloor(created[0].id);
+    }).catch(function (e) {
+      toast('อัปโหลดไม่สำเร็จ: ' + e.message + (created.length ? ' (สำเร็จแล้ว ' + created.length + ' ชั้น)' : ''), 'err', 8000);
+      items = items.filter(function (x) { return doneItems.indexOf(x) < 0; });
+      busy = false; prog.hidden = true; status.textContent = 'หยุดที่ข้อผิดพลาด – แปลนที่อัปโหลดสำเร็จแล้วอยู่ในรายการชั้น กดอัปโหลดอีกครั้งเพื่อทำต่อ';
+      drawList(); btn.disabled = false;
+      if (created[0] && !S.cur) FP.setFloor(created[0].id);
+    });
+  }
+};
+
+FP.openReplacePlan = function (floorId) {
+  var F = S.floors.find(function (f) { return f.id === floorId; }); if (!F) return;
+  var page = null;
+  var file = h('input', { type: 'file', accept: '.pdf,application/pdf,image/*', style: { display: 'none' } });
+  var info = h('div', { class: 'muted small' }), note = h('input', { type: 'text', placeholder: 'หมายเหตุเวอร์ชัน เช่น Rev.B ผังปรับปรุงเดือน ธ.ค.' });
+  var prev = h('div', { style: { textAlign: 'center', margin: '10px 0' } });
+  var drop = h('div', { class: 'dropzone', onclick: function () { file.click(); } }, h('div', { text: 'เลือกไฟล์แปลนใหม่ (PDF/PNG/JPG)' }));
+  file.onchange = function () {
+    if (!file.files[0]) return; info.textContent = 'กำลังแปลงไฟล์…';
+    fileToPages(file.files[0]).then(function (pages) {
+      page = pages[0]; prev.innerHTML = ''; prev.appendChild(h('img', { src: page.thumb, style: { maxHeight: '160px', border: '1px solid var(--line)' } }));
+      var a0 = F.width / F.height, a1 = page.w / page.h, diff = Math.abs(a1 / a0 - 1) * 100;
+      info.innerHTML = 'ขนาดใหม่ ' + page.w + '×' + page.h + ' (เดิม ' + F.width + '×' + F.height + ')' + (diff > 2 ? '<br><b style="color:#b45309">สัดส่วนภาพต่างจากเดิม ' + diff.toFixed(1) + '% – ตำแหน่งจุดอาจคลาดเคลื่อน ใช้ "ปรับตำแหน่งจุดทั้งหมด" เพื่อจัดแนวใหม่</b>' : '<br>สัดส่วนภาพตรงกับเดิม จุดติดตั้งจะอยู่ตำแหน่งเดิม');
+      ok.disabled = false;
+    }).catch(function (e) { info.textContent = ''; toast(e.message, 'err'); });
+  };
+  var ok;
+  var mm = modal({ title: 'อัปเดตแปลน – ' + F.name, width: 520, body: h('div', null, file, drop, prev, info, h('label', { class: 'f', text: 'หมายเหตุ' }), note, h('p', { class: 'muted small', text: 'เวอร์ชันเก่าเก็บไว้ในประวัติแปลน และสามารถย้อนกลับได้' })),
+    actions: [{ label: 'ยกเลิก' }, { label: 'อัปเดตแปลน', kind: 'pri', disabled: true, onClick: function (b) {
+      b.disabled = true; info.textContent = 'กำลังอัปโหลด…';
+      api('api_replacePlan', F.id, { image: page.dataUrl, width: page.w, height: page.h, note: note.value }).then(function (nf) {
+        Object.assign(F, nf); S.img = null; S.cur = null; mm.close(); toast('อัปเดตแปลนแล้ว', 'ok'); return FP.setFloor(F.id);
+      }).catch(function (e) { toast(e.message, 'err'); b.disabled = false; });
+      return false; } }] });
+  ok = mm.foot.querySelector('.btn.pri');
+};
+
+FP.openRevisions = function (floorId) {
+  var F = S.floors.find(function (f) { return f.id === floorId; }); if (!F) return;
+  var body = h('div', null, FP.skeleton(3));
+  var mm = modal({ title: 'ประวัติแปลน – ' + F.name, width: 560, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
+  api('api_listRevisions', floorId).then(function (revs) {
+    body.innerHTML = '';
+    var t = h('table', { class: 't' }, h('tr', null, h('th', { text: 'เวลา' }), h('th', { text: 'หมายเหตุ' }), h('th', { text: 'โดย' }), h('th')));
+    revs.forEach(function (r) {
+      var cur = r.fileId === F.fileId;
+      t.appendChild(h('tr', null, h('td', { text: String(r.uploadedAt).replace('T', ' ') }), h('td', { text: (r.note || '') + ' (' + r.width + '×' + r.height + ')' }), h('td', { class: 'muted small', text: r.uploadedBy }),
+        h('td', null, cur ? h('span', { class: 'tag', text: 'ใช้งานอยู่' }) : h('button', { class: 'btn sm', disabled: !canEdit(), onclick: function () {
+          api('api_restoreRevision', floorId, r.id).then(function (nf) { Object.assign(F, nf); S.img = null; S.cur = null; mm.close(); FP.setFloor(F.id); toast('ย้อนกลับเวอร์ชันแล้ว', 'ok'); }).catch(function (e) { toast(e.message, 'err'); });
+        } }, 'ใช้เวอร์ชันนี้'))));
+    });
+    body.appendChild(t);
+  }).catch(function (e) { body.textContent = e.message; });
+};
+
+/* =========================================================================
+ *  EXPORT
+ * =======================================================================*/
+function drawLogo(cx, x, y, hh, alignRight) {
+  var im = FP.LOGO_IMG; if (!im) return 0;
+  var w = Math.round(hh * im.naturalWidth / im.naturalHeight);
+  cx.drawImage(im, alignRight ? x - w : x, y, w, hh); return w;
+}
+function ensureFonts() {
+  try { return Promise.all([FP.logoReady, document.fonts.load("600 24px 'Sarabun'"), document.fonts.load("400 24px 'Sarabun'"), document.fonts.load("700 24px 'Sarabun'")]).catch(function () { }); } catch (e) { return Promise.resolve(); }
+}
+
+
+/* ---------- ตารางสัญลักษณ์และจำนวน (แยกใช้ได้ทั้งบนหน้าแปลนและเป็นหน้าเฉพาะ) ---------- */
+function buildLegendLines(sm) {
+  var lines = [];
+  S.cats.forEach(function (c) {
+    var ts = S.types.filter(function (t) { return t.category === c.id && sm.byType[t.id]; });
+    if (!ts.length) return;
+    lines.push({ kind: 'cat', c: c, n: sm.byCat[c.id] || 0 });
+    ts.forEach(function (t) { lines.push({ kind: 'type', t: t, c: c, n: sm.byType[t.id] }); });
+  });
+  return lines;
+}
+/** สรุปเฉพาะชนิดเดียว (ใช้ตอนส่งออกแบบกรองชนิด) – จำนวนรวมชนิดนั้นรวมที่อยู่ในตู้ */
+function focusSm(sm, ft) {
+  if (!ft) return sm;
+  var n = sm.byType[ft] || 0, t = FP.typeById(ft), o = Object.assign({}, sm);
+  o.byType = {}; o.byType[ft] = n; o.byCat = {}; if (t) o.byCat[t.category] = n; o.total = n; o.inner = 0; o.byStatus = {};
+  return o;
+}
+/** หัวกระดาษเมื่อส่งออกแบบกรองชนิด: ต่อท้ายบรรทัดชื่อชั้นด้วย "• เฉพาะ: <ชนิด>" (ตัดข้อความให้พอดีความกว้างภาพ) */
+function drawFocusNote(cx, ft, floorTxt, x, y, f, FONT, floorPx) {
+  var nm = focusName(ft); if (!nm) return;
+  cx.save();
+  cx.font = '600 ' + Math.round(floorPx * f) + 'px ' + FONT; var w = cx.measureText(floorTxt).width;
+  cx.font = '400 ' + Math.round(floorPx * 0.74 * f) + 'px ' + FONT; cx.fillStyle = '#374151'; cx.textAlign = 'left';
+  var x1 = x + w + Math.round(22 * f), maxW = cx.canvas.width - x1 - Math.round(40 * f), txt = '•  เฉพาะ: ' + nm;
+  while (cx.measureText(txt).width > maxW && txt.length > 12) txt = txt.slice(0, -2);
+  if (txt !== '•  เฉพาะ: ' + nm) txt += '…';
+  cx.fillText(txt, x1, y); cx.restore();
+}
+function focusName(ft) { var t = ft && FP.typeById(ft); return t ? t.name : ''; }
+function legendHeight(lines, f) {
+  var rowH = Math.round(64 * f), headH = Math.round(54 * f);
+  return Math.round(80 * f) + lines.reduce(function (a, l) { return a + (l.kind === 'cat' ? headH : rowH); }, 0) + Math.round(220 * f);
+}
+function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
+  var FONT = FP.FONT, rowH = Math.round(64 * f), headH = Math.round(54 * f), y = ly;
+  cx.fillStyle = '#f8fafc'; cx.fillRect(lx, ly, LW, H); cx.strokeStyle = '#d1d5db'; cx.lineWidth = Math.max(1, 2 * f); cx.strokeRect(lx, ly, LW, H);
+  cx.textBaseline = 'alphabetic'; cx.textAlign = 'left'; cx.fillStyle = '#111827'; cx.font = '700 ' + Math.round(34 * f) + 'px ' + FONT;
+  y += Math.round(52 * f); cx.fillText('สัญลักษณ์และจำนวน', lx + Math.round(24 * f), y); y += Math.round(28 * f);
+  lines.forEach(function (l) {
+    if (l.kind === 'cat') {
+      cx.fillStyle = l.c.color; cx.fillRect(lx + Math.round(24 * f), y + Math.round(10 * f), Math.round(14 * f), Math.round(34 * f));
+      cx.fillStyle = '#111827'; cx.font = '700 ' + Math.round(28 * f) + 'px ' + FONT; cx.textAlign = 'left';
+      cx.fillText(l.c.name, lx + Math.round(50 * f), y + Math.round(38 * f));
+      cx.textAlign = 'right'; cx.fillText(l.n + ' รายการ', lx + LW - Math.round(24 * f), y + Math.round(38 * f)); y += headH;
+    } else {
+      var ic = FP.iconOf(l.t), box = Math.round(52 * f);
+      if (ic && ic.img) {
+        var iw = ic.w || 100, ih = ic.h || 100, w = iw >= ih ? box : box * iw / ih, hh = iw >= ih ? box * ih / iw : box;
+        cx.drawImage(ic.img, lx + Math.round(30 * f) + (box - w) / 2, y + Math.round(6 * f) + (box - hh) / 2, w, hh);
+      }
+      cx.fillStyle = '#1f2937'; cx.font = '400 ' + Math.round(24 * f) + 'px ' + FONT; cx.textAlign = 'left';
+      var maxW = LW - Math.round(30 * f + 52 * f + 40 * f + 80 * f);
+      var label = l.t.name; while (cx.measureText(label).width > maxW && label.length > 4) label = label.slice(0, -2);
+      if (label !== l.t.name) label += '…';
+      cx.fillText(label, lx + Math.round(100 * f), y + Math.round(42 * f));
+      cx.textAlign = 'right'; cx.font = '700 ' + Math.round(28 * f) + 'px ' + FONT; cx.fillText(String(l.n), lx + LW - Math.round(24 * f), y + Math.round(42 * f));
+      cx.strokeStyle = '#e5e7eb'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(lx + Math.round(24 * f), y + rowH - 2); cx.lineTo(lx + LW - Math.round(24 * f), y + rowH - 2); cx.stroke();
+      y += rowH;
+    }
+  });
+  y += Math.round(24 * f);
+  cx.textAlign = 'left'; cx.fillStyle = '#111827'; cx.font = '700 ' + Math.round(32 * f) + 'px ' + FONT;
+  cx.fillText('รวมทั้งหมด ' + sm.total + ' รายการ', lx + Math.round(24 * f), y + Math.round(30 * f));
+  if (sm.inner) { y += Math.round(44 * f); cx.font = '400 ' + Math.round(22 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563'; cx.fillText('รวมอุปกรณ์ภายในตู้ ' + sm.inner + ' รายการ (จุดบนแปลน ' + sm.points + ' จุด)', lx + Math.round(24 * f), y + Math.round(30 * f)); }
+  var st = Object.keys(STATUS).filter(function (k2) { return k2 !== 'installed' && sm.byStatus[k2]; });
+  if (st.length && FP.perm('notes')) {
+    y += Math.round(60 * f); cx.font = '400 ' + Math.round(22 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563';
+    cx.fillText(st.map(function (k2) { return STATUS[k2].label + ' ' + sm.byStatus[k2]; }).join('  •  '), lx + Math.round(24 * f), y);
+  }
+  cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#9ca3af'; cx.textAlign = 'left';
+  cx.fillText('Fire Safety Plan Manager', lx + Math.round(24 * f), ly + H - Math.round(22 * f));
+}
+
+/** หน้าสัญลักษณ์และจำนวนของชั้นเดียว (เป็นภาพแยก / หน้า PDF แยก) */
+function renderLegendCanvas(F, o) {
+  o = o || {};
+  var f = (o.longSide || 2400) / 2400, M = Math.round(36 * f), lg = o.logo !== false && !!FP.LOGO_IMG && o.title !== false, HH = o.title === false ? 0 : Math.round((lg ? 215 : 130) * f), LW = Math.round(1000 * f);
+  var sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType), lines = buildLegendLines(sm), H = Math.max(legendHeight(lines, f), Math.round(500 * f));
+  var W = M + LW + M, Hh = M + HH + H + M;
+  var c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  var cx = c.getContext('2d'), FONT = FP.FONT;
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, Hh);
+  if (HH) {
+    var dy = 0; if (lg) { drawLogo(cx, M, M, Math.round(72 * f), false); dy = Math.round(86 * f); }
+    cx.fillStyle = '#111827'; cx.textBaseline = 'alphabetic'; cx.textAlign = 'left'; cx.font = '700 ' + Math.round(40 * f) + 'px ' + FONT;
+    cx.fillText(S.cfg.projectName || 'สัญลักษณ์และจำนวนอุปกรณ์', M, M + dy + Math.round(44 * f));
+    cx.font = '600 ' + Math.round(36 * f) + 'px ' + FONT; cx.fillStyle = '#b91c1c';
+    cx.fillText(F.name + (F.group ? '  (' + F.group + ')' : ''), M, M + dy + Math.round(96 * f));
+    drawFocusNote(cx, o.focusType, F.name + (F.group ? '  (' + F.group + ')' : ''), M, M + dy + Math.round(96 * f), f, FONT, 36);
+  }
+  drawLegendPanel(cx, F, sm, lines, M, M + HH, LW, H, f);
+  return c;
+}
+FP.renderLegendCanvas = renderLegendCanvas;
+
+/** วาดภาพแปลน (ตารางสัญลักษณ์เป็นตัวเลือก – ปิดไว้เป็นค่าเริ่มต้น) ลง canvas ใหม่ */
+function renderFloorCanvas(F, img, o) {
+  o = o || {};
+  var g = FP.geom(F, img), bb = FP.bboxSize(g);
+  var longSide = o.longSide || 2400, k = longSide / Math.max(bb.w, bb.h), f = longSide / 2400;
+  var planW = Math.round(bb.w * k), planH = Math.round(bb.h * k);
+  var M = Math.round(36 * f), HH = o.title === false ? 0 : Math.round(130 * f), LW = o.legend ? Math.round(600 * f) : 0;
+  var markers = o.focusType ? FP.displayMarkers(F.id, o.focusType) : FP.markersOf(F.id), sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType);
+
+  var lines = LW ? buildLegendLines(sm) : [], legendH = LW ? legendHeight(lines, f) : 0;
+  var W = M + planW + (LW ? M + LW : 0) + M, Hh = M + HH + Math.max(planH, legendH) + M;
+  var c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  var cx = c.getContext('2d');
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, Hh);
+  var FONT = FP.FONT;
+
+  // header
+  if (HH) {
+    cx.fillStyle = '#111827'; cx.textBaseline = 'alphabetic'; cx.textAlign = 'left';
+    cx.font = '700 ' + Math.round(46 * f) + 'px ' + FONT;
+    var title = S.cfg.projectName || 'ผังตำแหน่งอุปกรณ์ดับเพลิง/หนีไฟ';
+    cx.fillText(title, M, M + Math.round(46 * f));
+    cx.font = '600 ' + Math.round(40 * f) + 'px ' + FONT; cx.fillStyle = '#b91c1c';
+    cx.fillText(F.name + (F.group ? '  (' + F.group + ')' : ''), M, M + Math.round(100 * f));
+    drawFocusNote(cx, o.focusType, F.name + (F.group ? '  (' + F.group + ')' : ''), M, M + Math.round(100 * f), f, FONT, 40);
+    var lgW = o.logo === false ? 0 : drawLogo(cx, W - M, M, Math.round(68 * f), true);
+    cx.font = '400 ' + Math.round(26 * f) + 'px ' + FONT; cx.fillStyle = '#6b7280'; cx.textAlign = 'right';
+    cx.fillText((S.cfg.siteName ? S.cfg.siteName + '  •  ' : '') + 'วันที่ ' + thaiDate(), W - M, M + Math.round((lgW ? 104 : 46) * f));
+    cx.strokeStyle = '#e5e7eb'; cx.lineWidth = Math.max(1, 2 * f); cx.beginPath(); cx.moveTo(M, M + HH - Math.round(10 * f)); cx.lineTo(W - M, M + HH - Math.round(10 * f)); cx.stroke();
+  }
+  // plan
+  var px = M, py = M + HH;
+  cx.save(); cx.beginPath(); cx.rect(px, py, planW, planH); cx.clip();
+  cx.fillStyle = '#fff'; cx.fillRect(px, py, planW, planH);
+  FP.drawScene(cx, { F: F, img: img, g: g, v: { tx: px + planW / 2, ty: py + planH / 2, k: k }, markers: markers, sel: null, plate: S.opts.plate, labelMode: o.labelMode || S.opts.labelMode, coverage: !!o.coverage, coverageM: parseFloat(S.cfg.coverageRadiusM) || 20, grid: false, ui: false, width: W, height: Hh, noCull: true });
+  cx.restore();
+  cx.strokeStyle = '#9ca3af'; cx.lineWidth = Math.max(1, 2 * f); cx.strokeRect(px, py, planW, planH);
+
+  // legend (ตารางสัญลักษณ์ – ปิดเป็นค่าเริ่มต้น แยกออกเป็นหน้าเฉพาะ)
+  if (LW) drawLegendPanel(cx, F, sm, lines, M + planW + M, py, LW, Math.max(planH, legendH), f);
+  return c;
+}
+FP.renderFloorCanvas = renderFloorCanvas; FP.renderSummaryCanvas = renderSummaryCanvas;
+
+/** หน้าสรุปทุกชั้น (ตาราง) สำหรับ PDF */
+function renderSummaryCanvas(floorIds, o2, ft) {
+  var sm = FP.computeSummary(floorIds);
+  var types = S.types.filter(function (t) { return t.active && sm.tot.byType[t.id] && (!ft || t.id === ft); });
+  function rt(r) { return ft ? (r.byType[ft] || 0) : r.total; }
+  var W = 3508, Hh = 2480, M = 110, c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  var cx = c.getContext('2d'), FONT = FP.FONT;
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, Hh);
+  if (o2 !== false) drawLogo(cx, W - M, M, 84, true);
+  cx.fillStyle = '#111827'; cx.font = '700 64px ' + FONT; cx.textAlign = 'left';
+  cx.fillText(S.cfg.projectName || 'สรุปอุปกรณ์ดับเพลิง/หนีไฟ', M, M + 50);
+  cx.font = '400 32px ' + FONT; cx.fillStyle = '#6b7280'; cx.fillText((S.cfg.projectName ? 'สรุปจำนวนอุปกรณ์  •  ' : '') + (ft ? 'เฉพาะ: ' + focusName(ft) + '  •  ' : '') + (S.cfg.siteName ? S.cfg.siteName + '  •  ' : '') + 'วันที่ ' + thaiDate(), M, M + 104);
+  var firstW = 420, n = types.length + 1, colW = clamp((W - 2 * M - firstW) / Math.max(n, 1), 110, 230);
+  var x0 = M, y0 = M + 170, headH = 190, rowH = 62;
+  function cell(txt, x, y, w, hh, o) {
+    o = o || {}; if (o.fill) { cx.fillStyle = o.fill; cx.fillRect(x, y, w, hh); }
+    cx.strokeStyle = '#d1d5db'; cx.lineWidth = 1.5; cx.strokeRect(x, y, w, hh);
+    cx.fillStyle = o.color || '#111827'; cx.font = (o.bold ? '700 ' : '400 ') + (o.size || 28) + 'px ' + FONT; cx.textAlign = o.align || 'left';
+    cx.textBaseline = 'middle'; var tx = o.align === 'right' ? x + w - 12 : o.align === 'center' ? x + w / 2 : x + 14;
+    cx.fillText(txt, tx, y + hh / 2);
+  }
+  function wrapCell(txt, x, y, w, hh, o) {
+    cx.strokeStyle = '#d1d5db'; cx.strokeRect(x, y, w, hh); cx.fillStyle = o.fill || '#f1f5f9'; cx.fillRect(x + 1, y + 1, w - 2, hh - 2);
+    cx.fillStyle = '#111827'; cx.font = '600 22px ' + FONT; cx.textAlign = 'center'; cx.textBaseline = 'top';
+    var words = txt.split(''), line = '', ly = y + 12, lines = 0;
+    for (var i = 0; i < words.length; i++) { var t = line + words[i]; if (cx.measureText(t).width > w - 14 && line) { cx.fillText(line, x + w / 2, ly); ly += 26; line = words[i]; lines++; if (lines >= 5) break; } else line = t; }
+    if (lines < 5) cx.fillText(line, x + w / 2, ly);
+  }
+  cell('ชั้น', x0, y0, firstW, headH, { bold: true, fill: '#f1f5f9' });
+  types.forEach(function (t, i) { wrapCell(t.name, x0 + firstW + i * colW, y0, colW, headH, {}); });
+  cell('รวม', x0 + firstW + types.length * colW, y0, colW, headH, { bold: true, fill: '#f1f5f9', align: 'center' });
+  var y = y0 + headH;
+  var rh = Math.min(rowH, Math.floor((Hh - y - M - rowH) / Math.max(1, sm.rows.length)));
+  sm.rows.forEach(function (r, ri) {
+    var fill = ri % 2 ? '#fafafa' : '#fff';
+    cell(r.floor.name, x0, y, firstW, rh, { fill: fill, bold: true });
+    types.forEach(function (t, i) { cell(r.byType[t.id] ? String(r.byType[t.id]) : '–', x0 + firstW + i * colW, y, colW, rh, { align: 'right', fill: fill, color: r.byType[t.id] ? '#111827' : '#9ca3af' }); });
+    cell(String(rt(r)), x0 + firstW + types.length * colW, y, colW, rh, { align: 'right', bold: true, fill: fill }); y += rh;
+  });
+  cell('รวมทั้งหมด', x0, y, firstW, rowH, { bold: true, fill: '#e5e7eb' });
+  types.forEach(function (t, i) { cell(String(sm.tot.byType[t.id] || 0), x0 + firstW + i * colW, y, colW, rowH, { align: 'right', bold: true, fill: '#e5e7eb' }); });
+  cell(String(rt(sm.tot)), x0 + firstW + types.length * colW, y, colW, rowH, { align: 'right', bold: true, fill: '#e5e7eb' });
+  return c;
+}
+
+FP.openExport = function () {
+  var F = FP.curFloor();
+  var body = h('div');
+  var qual = h('select', null, [['2400', 'ปกติ (ด้านยาว 2,400 px)'], ['4000', 'สูง (4,000 px)'], ['6000', 'สูงมาก (6,000 px – ใช้หน่วยความจำมาก)']].map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+  var lsOn = false; try { lsOn = localStorage.getItem('fp_legendplan') === '1'; } catch (e) { }
+  var optLegend = h('input', { type: 'checkbox', checked: lsOn, onchange: function () { try { localStorage.setItem('fp_legendplan', optLegend.checked ? '1' : '0'); } catch (e) { } } }), optLegendPage = h('input', { type: 'checkbox', checked: true }), optLogo = h('input', { type: 'checkbox', checked: (function () { try { return localStorage.getItem('fp_exportlogo') !== '0'; } catch (e) { return true; } })(), onchange: function () { try { localStorage.setItem('fp_exportlogo', optLogo.checked ? '1' : '0'); } catch (e) { } } }), optTitle = h('input', { type: 'checkbox', checked: true }), optCover = h('input', { type: 'checkbox', checked: S.opts.coverage });
+  var optDrive = h('input', { type: 'checkbox' });
+
+  /* ตัวกรองชนิดสำหรับส่งออก: แตะชนิดเพื่อให้ภาพ/PDF แสดงเฉพาะชนิดนั้น (ตู้ที่มีชนิดนั้นอยู่ภายในจะแสดงเป็นชนิดนั้นแทน) – เริ่มจากตัวกรองที่เปิดอยู่บนหน้าจอ */
+  var exFocus = (S.focusType && FP.typeById(S.focusType)) ? S.focusType : '';
+  var present = {}; S.markers.forEach(function (m) { present[m.typeId] = 1; FP.innerItems(m).forEach(function (c) { present[c.typeId] = 1; }); });
+  var focusBox = h('div', { class: 'ex-focus' }), focusNote = h('div', { class: 'muted small', style: { marginTop: '6px' } });
+  function renderFocus() {
+    focusBox.innerHTML = '';
+    S.cats.forEach(function (c) {
+      var ts = S.types.filter(function (t) { return t.category === c.id && t.active && present[t.id]; });
+      if (!ts.length) return;
+      var row = h('div', { class: 'ex-fgrp' }, h('span', { class: 'ex-fcat', style: { '--c': c.color } }, h('i'), c.name));
+      ts.forEach(function (t) {
+        row.appendChild(h('button', { type: 'button', class: 'ex-chip' + (exFocus === t.id ? ' on' : ''), title: t.name, 'aria-pressed': exFocus === t.id ? 'true' : 'false', onclick: function () { exFocus = exFocus === t.id ? '' : t.id; renderFocus(); } }, FP.iconImg(t), h('span', { text: t.name })));
+      });
+      focusBox.appendChild(row);
+    });
+    focusNote.textContent = exFocus ? 'จะส่งออกเฉพาะ: ' + focusName(exFocus) + ' (PNG แปลน / PNG สัญลักษณ์ / PDF) – แตะซ้ำเพื่อยกเลิก' : 'ไม่เลือก = ส่งออกทุกชนิดตามปกติ';
+  }
+  renderFocus();
+  function fsuffix() { return exFocus ? '-' + safeName(focusName(exFocus)) : ''; }
+  var status = h('div', { class: 'muted small', style: { marginTop: '8px' } }), prog = h('div', { class: 'prog', hidden: true }, h('i'));
+
+  var floorChecks = S.floors.map(function (f) { return { f: f, cb: h('input', { type: 'checkbox', checked: f.visible !== false && FP.markersOf(f.id).length > 0 }) }; });
+  var optSum = h('input', { type: 'checkbox', checked: true });
+  var pdfQual = h('select', null, [['2000', 'ปกติ (เล็ก)'], ['3000', 'ละเอียด'], ['4000', 'ละเอียดมาก']].map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+
+  function busy(on, msg) { $$('button', body).forEach(function (b) { b.disabled = on; }); status.textContent = msg || ''; prog.hidden = !on; }
+  function deliver(blob, name) {
+    if (optDrive.checked) {
+      return blobToDataUrl(blob).then(function (d) { return api('api_saveExport', name, d); }).then(function (r) { toast('บันทึกลง Drive แล้ว: ' + name, 'ok'); try { window.open(r.url, '_blank'); } catch (e) { } });
+    }
+    downloadBlob(blob, name); return Promise.resolve();
+  }
+
+  function exportPng() {
+    if (!F || !S.img) return toast('ยังไม่มีแปลน', 'err');
+    busy(true, 'กำลังสร้างภาพ…');
+    ensureFonts().then(FP.nextFrame).then(function () {
+      var c = renderFloorCanvas(F, S.img, { longSide: +qual.value, legend: optLegend.checked && FP.perm('summary'), title: optTitle.checked, logo: optLogo.checked, coverage: optCover.checked && F.mPerUnit > 0, focusType: exFocus });
+      return canvasBlob(c, 'image/png');
+    }).then(function (b) { return deliver(b, 'แปลน-' + safeName(F.name) + fsuffix() + '-' + stamp() + '.png'); })
+      .catch(function (e) { toast('สร้างภาพไม่สำเร็จ: ' + e.message, 'err'); }).then(function () { busy(false); });
+  }
+
+  function exportLegendPng() {
+    if (!F) return toast('ยังไม่มีแปลน', 'err');
+    busy(true, 'กำลังสร้างภาพสัญลักษณ์…');
+    ensureFonts().then(FP.nextFrame).then(function () { return canvasBlob(renderLegendCanvas(F, { longSide: +qual.value, title: optTitle.checked, logo: optLogo.checked, focusType: exFocus }), 'image/png'); })
+      .then(function (b) { return deliver(b, 'สัญลักษณ์-' + safeName(F.name) + fsuffix() + '-' + stamp() + '.png'); })
+      .catch(function (e) { toast('สร้างภาพไม่สำเร็จ: ' + e.message, 'err'); }).then(function () { busy(false); });
+  }
+
+  function exportPdf() {
+    var chosen = floorChecks.filter(function (x) { return x.cb.checked; }).map(function (x) { return x.f; });
+    if (!chosen.length) return toast('เลือกอย่างน้อย 1 ชั้น', 'err');
+    busy(true, 'กำลังโหลดไลบรารี PDF…'); var bar = prog.firstChild; bar.style.width = '2%';
+    Promise.all([loadJsPdf(), ensureFonts()]).then(function (r) {
+      var jsPDF = r[0].jsPDF, doc = null, chain = Promise.resolve();
+      var total = chosen.length * (optLegendPage.checked ? 2 : 1) + (optSum.checked ? 1 : 0), done = 0;
+      function addPage(canvas) {
+        var wpx = canvas.width, hpx = canvas.height, land = wpx > hpx;
+        var pw = land ? 420 : 297, ph = land ? 297 : 420;
+        if (!doc) doc = new jsPDF({ orientation: land ? 'l' : 'p', unit: 'mm', format: 'a3', compress: true }); else doc.addPage('a3', land ? 'l' : 'p');
+        var m = 6, aw = pw - 2 * m, ah = ph - 2 * m, sc = Math.min(aw / wpx, ah / hpx), w = wpx * sc, hh = hpx * sc;
+        doc.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', (pw - w) / 2, (ph - hh) / 2, w, hh, undefined, 'FAST');
+      }
+      if (optSum.checked) chain = chain.then(function () { status.textContent = 'สร้างหน้าสรุป…'; return FP.nextFrame(function () { addPage(renderSummaryCanvas(chosen.map(function (f) { return f.id; }), optLogo.checked, exFocus)); done++; bar.style.width = (done / total * 100) + '%'; }); });
+      chosen.forEach(function (f) {
+        chain = chain.then(function () { status.textContent = 'กำลังสร้างหน้า ' + f.name + ' (' + (done + 1) + '/' + total + ')'; return FP.getPlanImage(f); })
+          .then(function (img) { return FP.nextFrame(function () { addPage(renderFloorCanvas(f, img, { longSide: +pdfQual.value, legend: optLegend.checked, title: true, logo: optLogo.checked, coverage: optCover.checked && f.mPerUnit > 0, focusType: exFocus })); done++; bar.style.width = (done / total * 100) + '%'; }); })
+          .then(function () { if (!optLegendPage.checked) return; return FP.nextFrame(function () { addPage(renderLegendCanvas(f, { longSide: +pdfQual.value, title: true, logo: optLogo.checked, focusType: exFocus })); done++; bar.style.width = (done / total * 100) + '%'; }); });
+      });
+      return chain.then(function () { return doc.output('blob'); });
+    }).then(function (blob) { return deliver(blob, 'รายงานตำแหน่งอุปกรณ์' + fsuffix() + '-' + stamp() + '.pdf'); })
+      .catch(function (e) { toast('สร้าง PDF ไม่สำเร็จ: ' + e.message, 'err', 8000); }).then(function () { busy(false); });
+  }
+
+  function exportCsv() {
+    var rows = [['ชั้น', 'กลุ่ม', 'รหัส', 'หมวด', 'ชนิดอุปกรณ์', 'ชื่อ/คำอธิบาย', 'สถานะ', 'Serial', 'วันหมดอายุ', 'หมายเหตุ', 'X (%)', 'Y (%)']];
+    S.floors.forEach(function (fl) {
+      FP.markersOf(fl.id).forEach(function (m) {
+        var t = FP.typeById(m.typeId), c = t && FP.catById(t.category);
+        rows.push([fl.name, fl.group, m.code, c ? c.name : '', t ? t.name : m.typeId, m.label, (STATUS[m.status] || {}).label || m.status, m.serial, m.expire, m.note, (m.x * 100).toFixed(2), (m.y * 100).toFixed(2)]);
+      });
+    });
+    downloadBlob(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }), 'รายการจุดติดตั้ง-' + stamp() + '.csv');
+  }
+  function exportSummaryCsv() { downloadBlob(new Blob([toCsv(summaryRows(FP.computeSummary()))], { type: 'text/csv;charset=utf-8' }), 'สรุปอุปกรณ์-' + stamp() + '.csv'); }
+  function exportJson() {
+    var data = { app: 'fire-plan', version: 1, exportedAt: new Date().toISOString(), floors: S.floors, cats: S.cats, types: S.types, markers: S.markers };
+    downloadBlob(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), 'fireplan-backup-' + stamp() + '.json');
+  }
+
+  if (!FP.isShare()) body.appendChild(h('div', { class: 'row small muted', style: { marginBottom: '6px' } }, h('label', { class: 'row' }, optDrive, 'บันทึกไฟล์ PNG/PDF ลง Google Drive (โฟลเดอร์ exports) แทนการดาวน์โหลด')));
+  body.appendChild(h('h4', { text: 'แสดงเฉพาะชนิดอุปกรณ์ (แตะชนิดเพื่อเลือก)', style: { margin: '2px 0 6px' } }));
+  body.appendChild(focusBox); body.appendChild(focusNote);
+  body.appendChild(h('h4', { text: '1) ภาพแปลนชั้นปัจจุบัน (PNG) – ' + (F ? F.name : '-'), style: { margin: '14px 0 6px' } }));
+  body.appendChild(h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ความละเอียด' }), qual),
+    h('div', null, h('label', { class: 'row small', style: { marginTop: '24px' } }, optTitle, 'หัวกระดาษ (ชื่อโครงการ/ชั้น)'), window.APP_LOGO ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLogo, 'แสดงโลโก้ในหัวกระดาษ') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLegend, 'แสดงตารางสัญลักษณ์บนหน้าแปลนด้วย (ปกติแยกเป็นอีกภาพ)') : null, h('label', { class: 'row small', style: { marginTop: '4px' } }, optCover, 'วงรัศมีครอบคลุม (ต้องตั้งสเกล)'))));
+  body.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } }, h('button', { class: 'btn pri', onclick: exportPng }, ico('image'), 'PNG แปลน'), FP.perm('summary') ? h('button', { class: 'btn', onclick: exportLegendPng }, ico('chart'), 'PNG สัญลักษณ์และจำนวน (แยกภาพ)') : null));
+  body.appendChild(h('p', { class: 'muted small', text: 'ภาพจะใช้การหมุนแปลน ขนาดไอคอน และการแสดงข้อความตามที่ตั้งไว้บนหน้าจอ' }));
+
+  var adv = h('div');
+  adv.appendChild(h('h4', { text: '2) รายงาน PDF หลายชั้น', style: { margin: '14px 0 6px' } }));
+  var fl = h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: '4px', maxHeight: '150px', overflow: 'auto', border: '1px solid var(--line)', borderRadius: '8px', padding: '8px' } });
+  floorChecks.forEach(function (x) { fl.appendChild(h('label', { class: 'row small' }, x.cb, x.f.name)); });
+  adv.appendChild(h('div', { class: 'row wrap small', style: { marginBottom: '4px' } }, h('button', { class: 'btn sm', onclick: function () { floorChecks.forEach(function (x) { x.cb.checked = true; }); } }, 'เลือกทั้งหมด'), h('button', { class: 'btn sm', onclick: function () { floorChecks.forEach(function (x) { x.cb.checked = false; }); } }, 'ไม่เลือก')));
+  adv.appendChild(fl);
+  adv.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } }, h('label', { class: 'row small' }, optSum, 'แนบหน้าสรุปรวมไว้หน้าแรก'), h('label', { class: 'row small' }, optLegendPage, 'หน้าสัญลักษณ์แยกต่อชั้น'), h('div', { class: 'spacer' }), h('span', { class: 'small muted', text: 'ความละเอียด' }), pdfQual,
+    h('button', { class: 'btn pri', onclick: exportPdf }, ico('download'), 'สร้าง PDF')));
+  adv.appendChild(h('p', { class: 'muted small', text: 'PDF แต่ละหน้าเป็นภาพความละเอียดสูง (ขนาด A3) จึงรองรับภาษาไทยได้ครบ แต่ข้อความในไฟล์เลือก/ค้นหาไม่ได้' }));
+
+  adv.appendChild(h('h4', { text: '3) ข้อมูลตาราง / สำรองข้อมูล', style: { margin: '14px 0 6px' } }));
+  adv.appendChild(h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: exportCsv }, ico('sheet'), 'CSV รายการจุดติดตั้งทั้งหมด'), h('button', { class: 'btn', onclick: exportSummaryCsv }, ico('sheet'), 'CSV สรุปรายชั้น'), h('button', { class: 'btn', onclick: exportJson }, ico('download'), 'JSON สำรองข้อมูล')));
+  adv.appendChild(h('p', { class: 'muted small', text: 'CSV เปิดใน Excel ได้ทันที (UTF-8) • ข้อมูลหลักอยู่ใน Google Sheet อยู่แล้ว สามารถ File > Download เป็น .xlsx ได้' }));
+  if (!FP.isShare()) body.appendChild(adv);
+  body.appendChild(prog); body.appendChild(status);
+  modal({ title: 'ส่งออก', width: 720, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
+};
+
+})();
+</script>

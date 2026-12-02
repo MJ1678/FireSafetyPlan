@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0c10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Fire Safety Plan Manager</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&family=Prompt:wght@500;600;700&display=swap" rel="stylesheet">
+<script>
+/* ค่าที่จำต่อเครื่อง: localStorage → สำรองด้วยคุกกี้ (เบราว์เซอร์ที่บล็อก storage ใน iframe) */
+window.FPStore = {
+  get: function (k) {
+    try { var v = localStorage.getItem(k); if (v !== null && v !== undefined && v !== '') return v; } catch (e) { }
+    try { var m = document.cookie.match(new RegExp('(?:^|; )' + k + '=([^;]*)')); if (m) return decodeURIComponent(m[1]); } catch (e) { }
+    return '';
+  },
+  set: function (k, v) {
+    try { localStorage.setItem(k, v); } catch (e) { }
+    try { document.cookie = k + '=' + encodeURIComponent(v) + '; max-age=31536000; path=/; SameSite=None; Secure'; } catch (e) { }
+  }
+};
+(function () {
+  var t = window.FPStore.get('fp_theme');
+  if (t !== 'light' && t !== 'dark') {
+    t = 'dark';   // ค่าเริ่มต้นของแอปคือธีมมืด จนกว่าเครื่องนั้นจะเลือกเอง
+  }
+  document.documentElement.setAttribute('data-theme', t);
+  var m = document.querySelector('meta[name=theme-color]'); if (m) m.setAttribute('content', t === 'light' ? '#f3f1ec' : '#0b0c10');
+})();
+</script>
+<script>window.SHARE_TOKEN = <?!= JSON.stringify(shareToken || '').replace(/</g, '\\u003c') ?>; window.APP_URL = <?!= JSON.stringify(appUrl || '').replace(/</g, '\\u003c') ?>;</script>
+<?!= include('Style'); ?>
+</head>
+<body>
+<div id="topProg" aria-hidden="true"></div>
+<div id="app">
+  <header id="topbar">
+    <button class="btn icon only-narrow" id="btnLeft" title="เมนูซ้าย" aria-label="เมนูซ้าย"></button>
+    <div class="brand"><span class="logo" aria-hidden="true">🔥</span><span id="appTitle" class="hide-md">Fire Plan</span></div>
+    <div class="sep hide-narrow"></div>
+    <div class="tb-group grp-floor">
+      <button class="btn icon" id="floorPrev" title="ชั้นก่อนหน้า (PgUp)" aria-label="ชั้นก่อนหน้า"></button>
+      <select id="floorSelect" class="tb" style="min-width:150px;max-width:240px" aria-label="เลือกชั้น"></select>
+      <button class="btn icon" id="floorNext" title="ชั้นถัดไป (PgDn)" aria-label="ชั้นถัดไป"></button>
+    </div>
+    <div class="sep only-edit"></div>
+    <div class="tb-group only-edit grp-undo">
+      <button class="btn icon" id="btnUndo" title="เลิกทำ (Ctrl+Z)" aria-label="เลิกทำ"></button>
+      <button class="btn icon" id="btnRedo" title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ"></button>
+    </div>
+    <div class="sep"></div>
+    <div class="tb-group grp-zoom">
+      <button class="btn icon" id="zoomOut" title="ย่อ (-)" aria-label="ย่อ"></button>
+      <span id="zoomPct" class="small muted" style="min-width:42px;text-align:center">100%</span>
+      <button class="btn icon" id="zoomIn" title="ขยาย (+)" aria-label="ขยาย"></button>
+      <button class="btn icon" id="zoomFit" title="พอดีหน้าจอ (0)" aria-label="พอดีหน้าจอ"></button>
+    </div>
+    <div class="sep"></div>
+    <div class="tb-group">
+      <select id="labelMode" class="tb" title="ข้อความใต้ไอคอน" aria-label="ข้อความใต้ไอคอน">
+        <option value="code">รหัส</option><option value="label">ชื่อ/คำอธิบาย</option>
+        <option value="both">รหัส + ชื่อ</option><option value="none">ไม่แสดงข้อความ</option>
+      </select>
+      <button class="btn" id="optPlate" title="แสดงกรอบสีตามหมวดหลังไอคอน">กรอบสี</button>
+      <button class="btn" id="optCover" title="แสดงรัศมีครอบคลุมของถังดับเพลิง (ต้องตั้งสเกลก่อน)">รัศมี</button>
+      <div class="split"><button class="btn" id="optGrid" title="เปิด/ปิดกริดและ snap">กริด</button><button class="btn icon" id="optGridCfg" title="ตั้งความละเอียดกริด" aria-label="ตั้งความละเอียดกริด"></button></div>
+    </div>
+    <span id="saveState" class="ok only-edit">พร้อมใช้งาน</span>
+    <div class="spacer"></div>
+    <button class="btn icon only-realadmin" id="btnMode" type="button"></button>
+    <button class="btn" id="btnRefresh" title="โหลดข้อมูลล่าสุดจาก Google Sheet"></button>
+    <button class="btn need-sum" id="btnSummary"></button>
+    <button class="btn pri need-exp" id="btnExport"></button>
+    <button class="btn icon only-admin" id="btnSettings" title="ตั้งค่า / ผู้ใช้ / ลิงก์ผู้ชม" aria-label="ตั้งค่า"></button>
+    <button class="btn icon" id="btnHelp" title="วิธีใช้/คีย์ลัด" aria-label="วิธีใช้"></button>
+    <button class="userchip" id="userChip" type="button" title="บัญชีผู้ใช้" hidden></button>
+    <button class="btn icon only-narrow" id="btnRight" title="เมนูขวา" aria-label="เมนูขวา"></button>
+  </header>
+
+  <aside id="left">
+    <div class="tabs">
+      <button data-tab="tools" class="on">อุปกรณ์</button>
+      <button data-tab="floors">ชั้น / แปลน</button>
+    </div>
+    <div class="pane" id="paneTools"></div>
+    <div class="pane" id="paneFloors" hidden></div>
+  </aside>
+
+  <main id="stage">
+    <canvas id="cv" tabindex="0"></canvas>
+    <div id="hud"></div>
+    <div id="emptyState" hidden></div>
+    <div id="loading"><div><div class="spin"></div>กำลังโหลด…</div></div>
+  </main>
+
+  <aside id="right">
+    <div class="tabs">
+      <button data-tab="props" class="on">คุณสมบัติ</button>
+      <button data-tab="plan">แปลนชั้นนี้</button>
+      <button data-tab="sum">สรุป</button>
+    </div>
+    <div class="pane" id="paneProps"></div>
+    <div class="pane" id="panePlan" hidden></div>
+    <div class="pane" id="paneSum" hidden></div>
+  </aside>
+
+  <footer id="appFooter" role="contentinfo"><i aria-hidden="true"></i>Health, Safety &amp; Environmental</footer>
+</div>
+<div id="authRoot"></div>
+<div id="toasts"></div>
+<div id="modalRoot"></div>
+
+<?!= include('Icons'); ?>
+<?!= include('Logo'); ?>
+<?!= include('ClientCore'); ?>
+<?!= include('ClientUI'); ?>
+<?!= include('ClientDialogs'); ?>
+<?!= include('ClientExtra'); ?>
+<?!= include('ClientAuth'); ?>
+<?!= include('ClientMobile'); ?>
+<script>
+  window.addEventListener('DOMContentLoaded', function () { FP.boot(); });
+</script>
+</body>
+</html>
