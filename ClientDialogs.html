@@ -150,8 +150,23 @@ FP.openHelp = function () {
 /* ------------------------------------------------------------- settings */
 
 /* -------------------------------------------------------- summary modal */
+/** แยกจำนวนอุปกรณ์ตามพื้นที่ติดตั้ง (ช่อง "ชื่อ / คำอธิบายตำแหน่ง") ของชั้นหนึ่ง: [{loc, byType, total}] · loc '' = ไม่ระบุพื้นที่
+ *  นับรวมอุปกรณ์ภายในตู้ตามพื้นที่ของตู้ (ตรงกับตัวเลขในตารางสรุป) · ถ้าทั้งชั้นไม่ระบุพื้นที่เลย → [] */
+FP.areaBreakdown = function (floorId) {
+  var map = {}, out = [];
+  FP.markersOf(floorId).forEach(function (m) {
+    var loc = String(m.label || '').trim().replace(/\s+/g, ' '), k = loc.toLowerCase();
+    var a = map[k]; if (!a) { a = map[k] = { loc: loc, byType: {}, total: 0 }; out.push(a); }
+    a.byType[m.typeId] = (a.byType[m.typeId] || 0) + 1; a.total++;
+    FP.innerItems(m).forEach(function (c) { a.byType[c.typeId] = (a.byType[c.typeId] || 0) + c.qty; a.total += c.qty; });
+  });
+  if (out.length === 1 && out[0].loc === '') return [];
+  out.sort(function (x, y) { if (!x.loc !== !y.loc) return x.loc ? -1 : 1; return String(x.loc).localeCompare(String(y.loc), 'th', { numeric: true }); });
+  return out;
+};
+function areaOn() { try { return localStorage.getItem('fp_sumarea') === '1'; } catch (e) { return false; } }
 FP.openSummaryModal = function () {
-  var hideZero = true;
+  var hideZero = true, withAreas = areaOn();
   var body = h('div');
   function draw() {
     body.innerHTML = '';
@@ -160,8 +175,9 @@ FP.openSummaryModal = function () {
     var cats = S.cats.map(function (c) { return { c: c, ts: types.filter(function (t) { return t.category === c.id; }) }; }).filter(function (x) { return x.ts.length; });
     body.appendChild(h('div', { class: 'row wrap', style: { marginBottom: '10px' } },
       h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: hideZero, onchange: function (e) { hideZero = e.target.checked; draw(); } }), 'ซ่อนชนิดที่ไม่มีจุดติดตั้ง'),
+      h('label', { class: 'row small', title: 'เพิ่มแถวย่อยใต้แต่ละชั้น แยกจำนวนตามพื้นที่ติดตั้ง (ช่อง ชื่อ / คำอธิบายตำแหน่ง)' }, h('input', { type: 'checkbox', id: 'sumArea', checked: withAreas, onchange: function (e) { withAreas = e.target.checked; try { localStorage.setItem('fp_sumarea', withAreas ? '1' : '0'); } catch (er) { } draw(); } }), 'แยกตามพื้นที่ติดตั้ง'),
       h('div', { class: 'spacer' }),
-      h('button', { class: 'btn', onclick: function () { downloadBlob(new Blob([toCsv(summaryRows(sm))], { type: 'text/csv;charset=utf-8' }), 'สรุปอุปกรณ์' + dateSuffix() + '.csv'); } }, ico('download'), 'CSV')));
+      h('button', { class: 'btn', onclick: function () { downloadBlob(new Blob([toCsv(summaryRows(sm, withAreas))], { type: 'text/csv;charset=utf-8' }), 'สรุปอุปกรณ์' + dateSuffix() + '.csv'); } }, ico('download'), 'CSV')));
     var wrap = h('div', { style: { overflow: 'auto', maxHeight: '56vh', border: '1px solid var(--line)', borderRadius: '10px' } });
     var t = h('table', { class: 't' });
     var r1 = h('tr', null, h('th', { rowspan: 2, text: 'ชั้น' }), h('th', { rowspan: 2, text: 'กลุ่ม' }));
@@ -174,6 +190,11 @@ FP.openSummaryModal = function () {
       var tr = h('tr', { class: 'clk', onclick: function () { if (r.floor.visible !== false) { FP.setFloor(r.floor.id); ov.close(); } } }, h('td', { text: r.floor.name, style: { fontWeight: 600 } }), h('td', { class: 'muted', text: r.floor.group }));
       cats.forEach(function (x) { x.ts.forEach(function (tt) { tr.appendChild(h('td', { class: 'n', text: r.byType[tt.id] || '–' })); }); });
       tr.appendChild(h('td', { class: 'n', style: { fontWeight: 700 }, text: r.total })); t.appendChild(tr);
+      if (withAreas) FP.areaBreakdown(r.floor.id).forEach(function (a) {
+        var ar = h('tr', { class: 'sub-area' }, h('td', { colspan: 2, style: { paddingLeft: '22px', color: a.loc ? 'var(--ink)' : 'var(--ink3)', fontSize: '12.5px' }, text: '↳ ' + (a.loc || '(ไม่ระบุพื้นที่)') }));
+        cats.forEach(function (x) { x.ts.forEach(function (tt) { ar.appendChild(h('td', { class: 'n', style: { color: a.byType[tt.id] ? 'var(--ink)' : 'var(--ink3)', fontSize: '12.5px' }, text: a.byType[tt.id] || '–' })); }); });
+        ar.appendChild(h('td', { class: 'n', style: { fontSize: '12.5px' }, text: a.total })); t.appendChild(ar);
+      });
     });
     var tot = h('tr', { class: 'tot' }, h('td', { text: 'รวมทั้งหมด' }), h('td'));
     cats.forEach(function (x) { x.ts.forEach(function (tt) { tot.appendChild(h('td', { class: 'n', text: sm.tot.byType[tt.id] || 0 })); }); });
@@ -197,11 +218,14 @@ FP.openSummaryModal = function () {
   var ov = modal({ title: 'สรุปภาพรวมทุกชั้น', width: 1100, body: body, actions: [{ label: 'ปิด', kind: 'pri' }] });
   draw();
 };
-function summaryRows(sm) {
-  var types = S.types.filter(function (t) { return t.active; });
-  var rows = [['ชั้น', 'กลุ่ม'].concat(types.map(function (t) { return t.name; }), ['รวม'])];
-  sm.rows.forEach(function (r) { rows.push([r.floor.name, r.floor.group].concat(types.map(function (t) { return r.byType[t.id] || 0; }), [r.total])); });
-  rows.push(['รวมทั้งหมด', ''].concat(types.map(function (t) { return sm.tot.byType[t.id] || 0; }), [sm.tot.total]));
+function summaryRows(sm, withAreas) {
+  var types = S.types.filter(function (t) { return t.active; }), pre = withAreas ? ['ชั้น', 'กลุ่ม', 'พื้นที่ติดตั้ง'] : ['ชั้น', 'กลุ่ม'];
+  var rows = [pre.concat(types.map(function (t) { return t.name; }), ['รวม'])];
+  sm.rows.forEach(function (r) {
+    rows.push([r.floor.name, r.floor.group].concat(withAreas ? [''] : [], types.map(function (t) { return r.byType[t.id] || 0; }), [r.total]));
+    if (withAreas) FP.areaBreakdown(r.floor.id).forEach(function (a) { rows.push([r.floor.name, r.floor.group, a.loc || '(ไม่ระบุพื้นที่)'].concat(types.map(function (t) { return a.byType[t.id] || 0; }), [a.total])); });
+  });
+  rows.push(['รวมทั้งหมด', ''].concat(withAreas ? [''] : [], types.map(function (t) { return sm.tot.byType[t.id] || 0; }), [sm.tot.total]));
   return rows;
 }
 
@@ -992,18 +1016,20 @@ function renderFloorCanvas(F, img, o) {
 FP.renderFloorCanvas = renderFloorCanvas; FP.renderSummaryCanvas = renderSummaryCanvas;
 
 /** หน้าสรุปทุกชั้น (ตาราง) สำหรับ PDF */
-function renderSummaryCanvas(floorIds, o2, ft) {
-  var sm = FP.computeSummary(floorIds);
+function renderSummaryCanvas(floorIds, o2, ft, opt) {
+  var sm = FP.computeSummary(floorIds), withAreas = !!(opt && opt.areas);
   var types = S.types.filter(function (t) { return t.active && sm.tot.byType[t.id] && (!ft || t.id === ft); });
   function rt(r) { return ft ? (r.byType[ft] || 0) : r.total; }
-  var W = 3508, Hh = 2480, M = 110, c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  var areaOf = {}, nArea = 0;
+  if (withAreas) sm.rows.forEach(function (r) { areaOf[r.floor.id] = FP.areaBreakdown(r.floor.id).filter(function (a) { return !ft || a.byType[ft]; }); nArea += areaOf[r.floor.id].length; });
+  var W = 3508, M = 110, ahH = 46, Hh = Math.max(2480, M + 170 + 190 + sm.rows.length * 62 + nArea * ahH + 62 + M + 40), c = document.createElement('canvas'); c.width = W; c.height = Hh;
   var cx = c.getContext('2d'), FONT = FP.FONT;
   cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, Hh);
   if (o2 !== false) drawLogo(cx, W - M, M, 84, true);
   cx.fillStyle = '#111827'; cx.font = '700 64px ' + FONT; cx.textAlign = 'left';
   cx.fillText(S.cfg.projectName || 'สรุปอุปกรณ์ดับเพลิง/หนีไฟ', M, M + 50);
   cx.font = '400 32px ' + FONT; cx.fillStyle = '#6b7280'; cx.fillText(joinParts([S.cfg.projectName ? 'สรุปจำนวนอุปกรณ์' : '', ft ? 'เฉพาะ: ' + focusName(ft) : '', S.cfg.siteName, dateText()]), M, M + 104);
-  var firstW = 420, n = types.length + 1, colW = clamp((W - 2 * M - firstW) / Math.max(n, 1), 110, 230);
+  var firstW = withAreas ? 620 : 420, n = types.length + 1, colW = clamp((W - 2 * M - firstW) / Math.max(n, 1), 110, 230);
   var x0 = M, y0 = M + 170, headH = 190, rowH = 62;
   function cell(txt, x, y, w, hh, o) {
     o = o || {}; if (o.fill) { cx.fillStyle = o.fill; cx.fillRect(x, y, w, hh); }
@@ -1029,6 +1055,14 @@ function renderSummaryCanvas(floorIds, o2, ft) {
     cell(r.floor.name, x0, y, firstW, rh, { fill: fill, bold: true });
     types.forEach(function (t, i) { cell(r.byType[t.id] ? String(r.byType[t.id]) : '–', x0 + firstW + i * colW, y, colW, rh, { align: 'right', fill: fill, color: r.byType[t.id] ? '#111827' : '#9ca3af' }); });
     cell(String(rt(r)), x0 + firstW + types.length * colW, y, colW, rh, { align: 'right', bold: true, fill: fill }); y += rh;
+    (areaOf[r.floor.id] || []).forEach(function (a) {
+      var lab = '    ↳ ' + (a.loc || '(ไม่ระบุพื้นที่)'); cx.font = '400 24px ' + FONT;
+      while (cx.measureText(lab).width > firstW - 28 && lab.length > 8) lab = lab.slice(0, -2);
+      if (lab !== '    ↳ ' + (a.loc || '(ไม่ระบุพื้นที่)')) lab += '…';
+      cell(lab, x0, y, firstW, ahH, { fill: '#f8fafc', size: 24, color: a.loc ? '#374151' : '#9ca3af' });
+      types.forEach(function (t, i) { cell(a.byType[t.id] ? String(a.byType[t.id]) : '–', x0 + firstW + i * colW, y, colW, ahH, { align: 'right', fill: '#f8fafc', size: 24, color: a.byType[t.id] ? '#374151' : '#cbd5e1' }); });
+      cell(String(ft ? (a.byType[ft] || 0) : a.total), x0 + firstW + types.length * colW, y, colW, ahH, { align: 'right', fill: '#f8fafc', size: 24, color: '#374151' }); y += ahH;
+    });
   });
   cell('รวมทั้งหมด', x0, y, firstW, rowH, { bold: true, fill: '#e5e7eb' });
   types.forEach(function (t, i) { cell(String(sm.tot.byType[t.id] || 0), x0 + firstW + i * colW, y, colW, rowH, { align: 'right', bold: true, fill: '#e5e7eb' }); });
@@ -1074,6 +1108,7 @@ FP.openExport = function () {
 
   var floorChecks = S.floors.map(function (f) { return { f: f, cb: h('input', { type: 'checkbox', checked: f.visible !== false && FP.markersOf(f.id).length > 0 }) }; });
   var optSum = h('input', { type: 'checkbox', checked: true });
+  var optSumArea = h('input', { type: 'checkbox', id: 'exSumArea', checked: areaOn(), onchange: function () { try { localStorage.setItem('fp_sumarea', optSumArea.checked ? '1' : '0'); } catch (e) { } } });
   var pdfQual = h('select', null, [['2000', 'ปกติ (เล็ก)'], ['3000', 'ละเอียด'], ['4000', 'ละเอียดมาก']].map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
 
   function busy(on, msg) { $$('button', body).forEach(function (b) { b.disabled = on; }); status.textContent = msg || ''; prog.hidden = !on; }
@@ -1116,7 +1151,7 @@ FP.openExport = function () {
         var m = 6, aw = pw - 2 * m, ah = ph - 2 * m, sc = Math.min(aw / wpx, ah / hpx), w = wpx * sc, hh = hpx * sc;
         doc.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', (pw - w) / 2, (ph - hh) / 2, w, hh, undefined, 'FAST');
       }
-      if (optSum.checked) chain = chain.then(function () { status.textContent = 'สร้างหน้าสรุป…'; return FP.nextFrame(function () { addPage(renderSummaryCanvas(chosen.map(function (f) { return f.id; }), optLogo.checked, exFocus)); done++; bar.style.width = (done / total * 100) + '%'; }); });
+      if (optSum.checked) chain = chain.then(function () { status.textContent = 'สร้างหน้าสรุป…'; return FP.nextFrame(function () { addPage(renderSummaryCanvas(chosen.map(function (f) { return f.id; }), optLogo.checked, exFocus, { areas: optSumArea.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); });
       chosen.forEach(function (f) {
         chain = chain.then(function () { status.textContent = 'กำลังสร้างหน้า ' + f.name + ' (' + (done + 1) + '/' + total + ')'; return FP.getPlanImage(f); })
           .then(function (img) { return FP.nextFrame(function () { addPage(renderFloorCanvas(f, img, { callout: calloutOpt(), labelScale: +lsSel.value, longSide: +pdfQual.value, legend: optLegend.checked, title: true, logo: optLogo.checked, coverage: optCover.checked && f.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); })
@@ -1161,7 +1196,7 @@ FP.openExport = function () {
   floorChecks.forEach(function (x) { fl.appendChild(h('label', { class: 'row small' }, x.cb, x.f.name)); });
   adv.appendChild(h('div', { class: 'row wrap small', style: { marginBottom: '4px' } }, h('button', { class: 'btn sm', onclick: function () { floorChecks.forEach(function (x) { x.cb.checked = true; }); } }, 'เลือกทั้งหมด'), h('button', { class: 'btn sm', onclick: function () { floorChecks.forEach(function (x) { x.cb.checked = false; }); } }, 'ไม่เลือก')));
   adv.appendChild(fl);
-  adv.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } }, h('label', { class: 'row small' }, optSum, 'แนบหน้าสรุปรวมไว้หน้าแรก'), h('label', { class: 'row small' }, optLegendPage, 'หน้าสัญลักษณ์แยกต่อชั้น'), h('div', { class: 'spacer' }), h('span', { class: 'small muted', text: 'ความละเอียด' }), pdfQual,
+  adv.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } }, h('label', { class: 'row small' }, optSum, 'แนบหน้าสรุปรวมไว้หน้าแรก'), h('label', { class: 'row small', title: 'หน้าสรุปรวมมีแถวย่อยแยกตามพื้นที่ติดตั้ง (ชื่อ / คำอธิบายตำแหน่ง) ใต้แต่ละชั้น' }, optSumArea, 'หน้าสรุปแยกพื้นที่ติดตั้ง'), h('label', { class: 'row small' }, optLegendPage, 'หน้าสัญลักษณ์แยกต่อชั้น'), h('div', { class: 'spacer' }), h('span', { class: 'small muted', text: 'ความละเอียด' }), pdfQual,
     h('button', { class: 'btn pri', onclick: exportPdf }, ico('download'), 'สร้าง PDF')));
   adv.appendChild(h('p', { class: 'muted small', text: 'PDF แต่ละหน้าเป็นภาพความละเอียดสูง (ขนาด A3) จึงรองรับภาษาไทยได้ครบ แต่ข้อความในไฟล์เลือก/ค้นหาไม่ได้' }));
 
