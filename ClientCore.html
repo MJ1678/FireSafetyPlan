@@ -113,7 +113,7 @@ var S = {
   user: { role: 'viewer', email: '', share: false, perms: null }, cfg: {}, floors: [], cats: [], types: [], markers: [],
   byId: new Map(), cur: null, img: null, tool: 'select', placeType: null, sel: new Set(),
   view: { tx: 0, ty: 0, k: 1 }, views: {},
-  opts: { labelMode: 'code', plate: true, coverage: false, grid: false, gridStep: 50, gridSnap: true, gridLines: true, gridMajor: 5, gridColor: '#2563eb', gridAlpha: 0.18 },
+  opts: { labelMode: 'code', labelScale: 1, plate: true, coverage: false, grid: false, gridStep: 50, gridSnap: true, gridLines: true, gridMajor: 5, gridColor: '#2563eb', gridAlpha: 0.18 },
   focusType: '', viewAs: (window.FPStore && window.FPStore.get('fp_viewas') === 'view') ? 'view' : 'edit',
   undo: [], redo: [], clip: [], dirty: { ups: new Set(), dels: new Set() }, saving: false,
   saveState: 'ok', lastEdit: 0, hover: null, pts: [], webAppUrl: ''
@@ -618,7 +618,7 @@ function layoutLabels(ctx, items, o, grid) {
     var lines = [];
     if ((lm === 'code' || lm === 'both') && m.code) lines.push(m.code);
     if ((lm === 'label' || lm === 'both') && m.label && !calloutOn(it, o)) lines.push(m.label);
-    var fs = clamp(b.s * 0.3, 0, 46);
+    var sc = o.labelScale || 1, fs = clamp(b.s * 0.3 * sc, 0, 46 * sc);
     if (!lines.length || fs < 6.5) return;
     ctx.save(); ctx.font = '600 ' + fs + 'px ' + TH_FONT;
     var tw = 0; lines.forEach(function (ln) { tw = Math.max(tw, ctx.measureText(ln).width); }); ctx.restore();
@@ -709,7 +709,7 @@ function layoutCallouts(ctx, items, o) {
   });
   var placed = [];
   groups.forEach(function (gp) {
-    var f = gp.its[0], fs = clamp(f.b.s * 0.28, 9, 40), pad = fs * 0.42, lineH = fs * 1.22;
+    var f = gp.its[0], fs = clamp(f.b.s * 0.28 * (o.labelScale || 1), 9, 40 * (o.labelScale || 1)), pad = fs * 0.42, lineH = fs * 1.22;
     ctx.save(); ctx.font = '600 ' + fs + 'px ' + TH_FONT;
     var lines = wrapText(ctx, gp.text, fs * 13, 3), tw = 0; lines.forEach(function (l) { tw = Math.max(tw, ctx.measureText(l).width); }); ctx.restore();
     var w = tw + pad * 2, h = lines.length * lineH + pad * 2;
@@ -783,6 +783,25 @@ function resizeCanvas() {
 function paintSoon() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(function () { drawQueued = false; paint(); }); }
 FP.paint = paintSoon;
 
+/** ขนาดตัวอักษรรหัส/ชื่อใต้ไอคอน (ตัวคูณ 0.5–3) */
+FP.LABEL_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+FP.syncLabelScale = function () {
+  var sel = $('#labelScale'); if (!sel) return; var v = S.opts.labelScale || 1;
+  if (!FP.LABEL_SCALES.some(function (x) { return Math.abs(x - v) < 0.001; })) { var o = document.createElement('option'); o.value = String(v); o.textContent = 'Aa ' + Math.round(v * 100) + '%'; o.setAttribute('data-x', '1'); sel.appendChild(o); }
+  sel.value = String(v);
+};
+FP.setLabelScale = function (v) {
+  v = parseFloat(v); if (!(v > 0)) v = 1; v = Math.max(0.4, Math.min(4, v)); S.opts.labelScale = v;
+  try { localStorage.setItem('fp_labelscale', String(v)); } catch (e) { }
+  FP.syncLabelScale(); paintSoon();
+};
+/** ปรับขนาดข้อความทีละขั้น (dir = +1/-1) */
+FP.stepLabelScale = function (dir) {
+  var a = FP.LABEL_SCALES, v = S.opts.labelScale || 1, i = 0;
+  for (var k = 0; k < a.length; k++) if (a[k] <= v + 0.001) i = k;
+  if (dir > 0 && a[i] < v - 0.001) i = i; else i = Math.max(0, Math.min(a.length - 1, i + dir));
+  FP.setLabelScale(a[i]);
+};
 function paint() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cw, ch);
@@ -791,7 +810,7 @@ function paint() {
   var g = geom(F, S.img);
   var mk = displayMarkers(F.id);
   drawScene(ctx, {
-    F: F, img: S.img, g: g, v: S.view, markers: mk, sel: S.sel, phone: S.phone, canEdit: canEdit(), plate: S.opts.plate, labelMode: S.opts.labelMode,
+    F: F, img: S.img, g: g, v: S.view, markers: mk, sel: S.sel, phone: S.phone, canEdit: canEdit(), plate: S.opts.plate, labelMode: S.opts.labelMode, labelScale: S.opts.labelScale,
     coverage: S.opts.coverage, coverageM: parseFloat(S.cfg.coverageRadiusM) || 20, grid: S.opts.grid && S.opts.gridLines, gridStep: S.opts.gridStep, gridMajor: S.opts.gridMajor, gridColor: S.opts.gridColor, gridAlpha: S.opts.gridAlpha, focusType: S.focusType, ui: true, width: cw, height: ch
   });
   // ghost ขณะวาง
@@ -1581,6 +1600,8 @@ function boot() {
   stage.addEventListener('pointerdown', function (e) { if (S.phone) return; $('#left').classList.remove('open'); $('#right').classList.remove('open'); });
   on('history', function () { $('#btnUndo').disabled = !S.undo.length; $('#btnRedo').disabled = !S.redo.length; });
   $('#btnUndo').disabled = true; $('#btnRedo').disabled = true;
+  $('#labelScale').onchange = function (e) { FP.setLabelScale(e.target.value); };
+  try { var ls0 = parseFloat(localStorage.getItem('fp_labelscale')); if (ls0 >= 0.4 && ls0 <= 4) { S.opts.labelScale = ls0; FP.syncLabelScale(); } } catch (e) { }
   try { var lm = localStorage.getItem('fp_labelmode'); if (lm) { S.opts.labelMode = lm; $('#labelMode').value = lm; } } catch (e) { }
 
   try {

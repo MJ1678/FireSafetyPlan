@@ -942,7 +942,7 @@ function renderFloorCanvas(F, img, o) {
   var px = M, py = M + HH;
   cx.save(); cx.beginPath(); cx.rect(px, py, planW, planH); cx.clip();
   cx.fillStyle = '#fff'; cx.fillRect(px, py, planW, planH);
-  FP.drawScene(cx, { F: F, img: img, g: g, v: { tx: px + planW / 2, ty: py + planH / 2, k: k }, markers: markers, sel: null, plate: S.opts.plate, labelMode: o.labelMode || S.opts.labelMode, callout: o.callout || null, bounds: { x0: px, y0: py, x1: px + planW, y1: py + planH }, coverage: !!o.coverage, coverageM: parseFloat(S.cfg.coverageRadiusM) || 20, grid: false, ui: false, width: W, height: Hh, noCull: true });
+  FP.drawScene(cx, { F: F, img: img, g: g, v: { tx: px + planW / 2, ty: py + planH / 2, k: k }, markers: markers, sel: null, plate: S.opts.plate, labelMode: o.labelMode || S.opts.labelMode, labelScale: o.labelScale || S.opts.labelScale || 1, callout: o.callout || null, bounds: { x0: px, y0: py, x1: px + planW, y1: py + planH }, coverage: !!o.coverage, coverageM: parseFloat(S.cfg.coverageRadiusM) || 20, grid: false, ui: false, width: W, height: Hh, noCull: true });
   cx.restore();
   cx.strokeStyle = '#9ca3af'; cx.lineWidth = Math.max(1, 2 * f); cx.strokeRect(px, py, planW, planH);
 
@@ -1008,6 +1008,8 @@ FP.openExport = function () {
   try { coScope.value = localStorage.getItem('fp_calloutscope') === 'ext' ? 'ext' : 'all'; } catch (e) { }
   function calloutOpt() { return optCallout.checked ? { scope: coScope.value } : null; }
   var optLocs = h('input', { type: 'checkbox', id: 'exLocs', checked: (function () { try { return localStorage.getItem('fp_legendloc') !== '0'; } catch (e) { return true; } })(), onchange: function () { try { localStorage.setItem('fp_legendloc', optLocs.checked ? '1' : '0'); } catch (e) { } } });
+  var lsSel = h('select', { id: 'exLabelScale', title: 'ขนาดตัวอักษรรหัส/ชื่อบนแปลน' }, FP.LABEL_SCALES.map(function (x) { return h('option', { value: String(x), text: Math.round(x * 100) + '%' }); }));
+  (function () { var v = S.opts.labelScale || 1; if (!FP.LABEL_SCALES.some(function (x) { return Math.abs(x - v) < 0.001; })) lsSel.appendChild(h('option', { value: String(v), text: Math.round(v * 100) + '%' })); lsSel.value = String(v); })();
   var optDrive = h('input', { type: 'checkbox' });
 
   /* ตัวกรองชนิดสำหรับส่งออก: แตะชนิดเพื่อให้ภาพ/PDF แสดงเฉพาะชนิดนั้น (ตู้ที่มีชนิดนั้นอยู่ภายในจะแสดงเป็นชนิดนั้นแทน) – เริ่มจากตัวกรองที่เปิดอยู่บนหน้าจอ */
@@ -1047,7 +1049,7 @@ FP.openExport = function () {
     if (!F || !S.img) return toast('ยังไม่มีแปลน', 'err');
     busy(true, 'กำลังสร้างภาพ…');
     ensureFonts().then(FP.nextFrame).then(function () {
-      var c = renderFloorCanvas(F, S.img, { callout: calloutOpt(), longSide: +qual.value, legend: optLegend.checked && FP.perm('summary'), title: optTitle.checked, logo: optLogo.checked, coverage: optCover.checked && F.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked });
+      var c = renderFloorCanvas(F, S.img, { callout: calloutOpt(), labelScale: +lsSel.value, longSide: +qual.value, legend: optLegend.checked && FP.perm('summary'), title: optTitle.checked, logo: optLogo.checked, coverage: optCover.checked && F.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked });
       return canvasBlob(c, 'image/png');
     }).then(function (b) { return deliver(b, 'แปลน-' + safeName(F.name) + fsuffix() + dateSuffix() + '.png'); })
       .catch(function (e) { toast('สร้างภาพไม่สำเร็จ: ' + e.message, 'err'); }).then(function () { busy(false); });
@@ -1078,7 +1080,7 @@ FP.openExport = function () {
       if (optSum.checked) chain = chain.then(function () { status.textContent = 'สร้างหน้าสรุป…'; return FP.nextFrame(function () { addPage(renderSummaryCanvas(chosen.map(function (f) { return f.id; }), optLogo.checked, exFocus)); done++; bar.style.width = (done / total * 100) + '%'; }); });
       chosen.forEach(function (f) {
         chain = chain.then(function () { status.textContent = 'กำลังสร้างหน้า ' + f.name + ' (' + (done + 1) + '/' + total + ')'; return FP.getPlanImage(f); })
-          .then(function (img) { return FP.nextFrame(function () { addPage(renderFloorCanvas(f, img, { callout: calloutOpt(), longSide: +pdfQual.value, legend: optLegend.checked, title: true, logo: optLogo.checked, coverage: optCover.checked && f.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); })
+          .then(function (img) { return FP.nextFrame(function () { addPage(renderFloorCanvas(f, img, { callout: calloutOpt(), labelScale: +lsSel.value, longSide: +pdfQual.value, legend: optLegend.checked, title: true, logo: optLogo.checked, coverage: optCover.checked && f.mPerUnit > 0, focusType: exFocus, locs: optLocs.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); })
           .then(function () { if (!optLegendPage.checked) return; return FP.nextFrame(function () { addPage(renderLegendCanvas(f, { longSide: +pdfQual.value, title: true, logo: optLogo.checked, focusType: exFocus, locs: optLocs.checked })); done++; bar.style.width = (done / total * 100) + '%'; }); });
       });
       return chain.then(function () { return doc.output('blob'); });
@@ -1107,6 +1109,7 @@ FP.openExport = function () {
   body.appendChild(focusBox); body.appendChild(focusNote);
   var optDate = h('input', { type: 'checkbox', id: 'exDate', checked: exportDateOn(), onchange: function () { try { localStorage.setItem('fp_exportdate', optDate.checked ? '1' : '0'); } catch (e) { } } });
   body.appendChild(h('label', { class: 'row small ex-date', style: { marginTop: '4px' } }, optDate, 'ใส่วันที่ในไฟล์ที่ส่งออก (หัวกระดาษในภาพ/PDF และชื่อไฟล์) — เอาติ๊กออกเพื่อไม่แสดงวันที่'));
+  body.appendChild(h('label', { class: 'row small ex-lscale', style: { marginTop: '6px', gap: '8px' } }, 'ขนาดตัวอักษรรหัส/ชื่อบนแปลน', lsSel, h('span', { class: 'muted', text: '(ใช้กับ PNG และ PDF)' })));
   body.appendChild(h('h4', { text: '1) ภาพแปลนชั้นปัจจุบัน (PNG) – ' + (F ? F.name : '-'), style: { margin: '14px 0 6px' } }));
   body.appendChild(h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ความละเอียด' }), qual),
     h('div', null, h('label', { class: 'row small', style: { marginTop: '24px' } }, optTitle, 'หัวกระดาษ (ชื่อโครงการ/ชั้น)'), window.APP_LOGO ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLogo, 'แสดงโลโก้ในหัวกระดาษ') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLegend, 'แสดงตารางสัญลักษณ์บนหน้าแปลนด้วย (ปกติแยกเป็นอีกภาพ)') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' }, title: 'ใช้กับตารางสัญลักษณ์ทั้งบนหน้าแปลนและหน้าสัญลักษณ์แยก' }, optLocs, 'ระบุตำแหน่งที่ตั้งของถังดับเพลิงในตารางสัญลักษณ์ (ถ้ากรอกไว้)') : null, h('div', { class: 'row small', style: { marginTop: '4px', flexWrap: 'wrap' } }, h('label', { class: 'row small', title: 'แสดงชื่อ / คำอธิบายตำแหน่ง เป็นกล่องข้อความ มีเส้นชี้ไปที่จุด (ในภาพแปลน PNG / PDF)' }, optCallout, 'Callout ชื่อ/คำอธิบายตำแหน่ง'), coScope), h('label', { class: 'row small', style: { marginTop: '4px' } }, optCover, 'วงรัศมีครอบคลุม (ต้องตั้งสเกล)'))));
