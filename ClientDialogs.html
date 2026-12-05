@@ -777,7 +777,7 @@ function ensureFonts() {
 /* ---------- ตารางสัญลักษณ์และจำนวน (แยกใช้ได้ทั้งบนหน้าแปลนและเป็นหน้าเฉพาะ) ---------- */
 /** ถังดับเพลิง = ชนิดในหมวด 'ext' */
 function isExtType(t) { return !!t && t.category === 'ext'; }
-/** ตำแหน่ง/พื้นที่ของถังดับเพลิงแต่ละชนิด (จากช่อง "ชื่อ / คำอธิบายตำแหน่ง") เฉพาะที่ระบุไว้ –
+/** ตำแหน่ง/พื้นที่ของอุปกรณ์แต่ละชนิด (ทุกหมวด ไม่เฉพาะถังดับเพลิง) (จากช่อง "ชื่อ / คำอธิบายตำแหน่ง") เฉพาะที่ระบุไว้ –
  *  รวมถังที่มีชื่อตำแหน่งเดียวกันเป็นบรรทัดเดียว พร้อมจำนวนถัง (ถังในตู้นับตามชื่อตำแหน่งของตู้) */
 function extLocations(F, typeId) {
   var map = {}, out = [];
@@ -802,7 +802,7 @@ function buildLegendLines(sm, F, withLocs) {
     lines.push({ kind: 'cat', c: c, n: sm.byCat[c.id] || 0 });
     ts.forEach(function (t) {
       lines.push({ kind: 'type', t: t, c: c, n: sm.byType[t.id] });
-      if (withLocs && F && isExtType(t)) extLocations(F, t.id).forEach(function (e) { lines.push({ kind: 'loc', e: e }); });
+      if (withLocs && F) extLocations(F, t.id).forEach(function (e) { lines.push({ kind: 'loc', e: e, unit: isExtType(t) ? 'ถัง' : 'รายการ' }); });
     });
   });
   return lines;
@@ -848,7 +848,7 @@ function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
       cx.textAlign = 'right'; cx.fillText(l.n + ' รายการ', lx + LW - Math.round(24 * f), y + Math.round(38 * f)); y += headH;
     } else if (l.kind === 'loc') {
       var e = l.e, lh = Math.round(40 * f), tx0 = lx + Math.round(100 * f);
-      var cnt = e.qty + ' ถัง'; cx.textAlign = 'right'; cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#374151';
+      var cnt = e.qty + ' ' + (l.unit || 'ถัง'); cx.textAlign = 'right'; cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#374151';
       cx.fillText(cnt, lx + LW - Math.round(24 * f), y + Math.round(27 * f));
       var cw = cx.measureText(cnt).width, maxLW = LW - Math.round(100 * f + 24 * f) - cw - Math.round(16 * f);
       cx.textAlign = 'left'; cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563';
@@ -1112,7 +1112,7 @@ FP.openExport = function () {
   body.appendChild(h('label', { class: 'row small ex-lscale', style: { marginTop: '6px', gap: '8px' } }, 'ขนาดตัวอักษรรหัส/ชื่อบนแปลน', lsSel, h('span', { class: 'muted', text: '(ใช้กับ PNG และ PDF)' })));
   body.appendChild(h('h4', { text: '1) ภาพแปลนชั้นปัจจุบัน (PNG) – ' + (F ? F.name : '-'), style: { margin: '14px 0 6px' } }));
   body.appendChild(h('div', { class: 'grid2' }, h('div', null, h('label', { class: 'f', text: 'ความละเอียด' }), qual),
-    h('div', null, h('label', { class: 'row small', style: { marginTop: '24px' } }, optTitle, 'หัวกระดาษ (ชื่อโครงการ/ชั้น)'), window.APP_LOGO ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLogo, 'แสดงโลโก้ในหัวกระดาษ') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLegend, 'แสดงตารางสัญลักษณ์บนหน้าแปลนด้วย (ปกติแยกเป็นอีกภาพ)') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' }, title: 'ใช้กับตารางสัญลักษณ์ทั้งบนหน้าแปลนและหน้าสัญลักษณ์แยก' }, optLocs, 'ระบุตำแหน่งที่ตั้งของถังดับเพลิงในตารางสัญลักษณ์ (ถ้ากรอกไว้)') : null, h('div', { class: 'row small', style: { marginTop: '4px', flexWrap: 'wrap' } }, h('label', { class: 'row small', title: 'แสดงชื่อ / คำอธิบายตำแหน่ง เป็นกล่องข้อความ มีเส้นชี้ไปที่จุด (ในภาพแปลน PNG / PDF)' }, optCallout, 'Callout ชื่อ/คำอธิบายตำแหน่ง'), coScope), h('label', { class: 'row small', style: { marginTop: '4px' } }, optCover, 'วงรัศมีครอบคลุม (ต้องตั้งสเกล)'))));
+    h('div', null, h('label', { class: 'row small', style: { marginTop: '24px' } }, optTitle, 'หัวกระดาษ (ชื่อโครงการ/ชั้น)'), window.APP_LOGO ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLogo, 'แสดงโลโก้ในหัวกระดาษ') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' } }, optLegend, 'แสดงตารางสัญลักษณ์บนหน้าแปลนด้วย (ปกติแยกเป็นอีกภาพ)') : null, FP.perm('summary') ? h('label', { class: 'row small', style: { marginTop: '4px' }, title: 'ใช้กับตารางสัญลักษณ์ทั้งบนหน้าแปลนและหน้าสัญลักษณ์แยก' }, optLocs, 'ระบุ ชื่อ / คำอธิบายตำแหน่ง ของทุกอุปกรณ์ในตารางสัญลักษณ์ (ถ้ากรอกไว้)') : null, h('div', { class: 'row small', style: { marginTop: '4px', flexWrap: 'wrap' } }, h('label', { class: 'row small', title: 'แสดงชื่อ / คำอธิบายตำแหน่ง เป็นกล่องข้อความ มีเส้นชี้ไปที่จุด (ในภาพแปลน PNG / PDF)' }, optCallout, 'Callout ชื่อ/คำอธิบายตำแหน่ง'), coScope), h('label', { class: 'row small', style: { marginTop: '4px' } }, optCover, 'วงรัศมีครอบคลุม (ต้องตั้งสเกล)'))));
   body.appendChild(h('div', { class: 'row wrap', style: { marginTop: '8px' } }, h('button', { class: 'btn pri', onclick: exportPng }, ico('image'), 'PNG แปลน'), FP.perm('summary') ? h('button', { class: 'btn', onclick: exportLegendPng }, ico('chart'), 'PNG สัญลักษณ์และจำนวน (แยกภาพ)') : null));
   body.appendChild(h('p', { class: 'muted small', text: 'ภาพจะใช้การหมุนแปลน ขนาดไอคอน และการแสดงข้อความตามที่ตั้งไว้บนหน้าจอ' }));
 
