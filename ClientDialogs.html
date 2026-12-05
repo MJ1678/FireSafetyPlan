@@ -830,13 +830,58 @@ function drawFocusNote(cx, ft, floorTxt, x, y, f, FONT, floorPx) {
   cx.fillText(txt, x1, y); cx.restore();
 }
 function focusName(ft) { return FP.focusNames(ft); }
-function legendHeight(lines, f) {
-  var rowH = Math.round(64 * f), headH = Math.round(54 * f);
-  var locH = Math.round(40 * f);
-  return Math.round(80 * f) + lines.reduce(function (a, l) { return a + (l.kind === 'cat' ? headH : l.kind === 'loc' ? locH : rowH); }, 0) + Math.round(220 * f);
+/** ตัดข้อความยาวขึ้นบรรทัดใหม่ตามขอบเขตคำ (ใช้ Intl.Segmenter ภาษาไทยถ้ามี) ไม่ตัดกลางคำ/ไม่ทิ้งสระหน้าไว้ท้ายบรรทัด */
+function wrapLegendText(cx, text, maxW, maxLines) {
+  text = String(text || '').replace(/\s+/g, ' ').trim();
+  var toks = [], i;
+  try { if (window.Intl && Intl.Segmenter) toks = Array.from(new Intl.Segmenter('th', { granularity: 'word' }).segment(text)).map(function (x) { return x.segment; }); } catch (e) { toks = []; }
+  if (!toks.length) toks = text.split('');
+  // คำเดี่ยวที่ยาวเกินความกว้างบรรทัด → แตกเป็นตัวอักษร (ไม่ทิ้งสระหน้าไว้ท้ายบรรทัด)
+  var parts = [];
+  toks.forEach(function (tk) {
+    if (cx.measureText(tk).width <= maxW) { parts.push(tk); return; }
+    var cur = '';
+    for (var k = 0; k < tk.length; k++) { cur += tk.charAt(k); if (cx.measureText(cur).width > maxW && cur.length > 1) { var cut = cur.length - 1; while (cut > 1 && 'เแโใไ'.indexOf(cur.charAt(cut - 1)) >= 0) cut--; parts.push(cur.slice(0, cut)); cur = cur.slice(cut); } }
+    if (cur) parts.push(cur);
+  });
+  var lines = [], line = '';
+  parts.forEach(function (tk) {
+    var tryL = line + tk;
+    if (line && cx.measureText(tryL.replace(/\s+$/, '')).width > maxW) { lines.push(line.replace(/\s+$/, '')); line = tk.replace(/^\s+/, ''); } else line = tryL;
+  });
+  if (line.trim()) lines.push(line.trim());
+  if (lines.length > maxLines) { var rest = lines.slice(maxLines - 1).join(' '); lines = lines.slice(0, maxLines - 1); lines.push(rest); }
+  var lastL = lines[lines.length - 1];
+  if (lines.length === maxLines && lastL && cx.measureText(lastL).width > maxW) { while (lastL.length > 2 && cx.measureText(lastL + '…').width > maxW) lastL = lastL.slice(0, -1); lines[lines.length - 1] = lastL + '…'; }
+  return lines.filter(Boolean);
+}
+/** คำนวณการขึ้นบรรทัดใหม่และความสูงของแต่ละแถวในตารางสัญลักษณ์ (ชื่อยาวขึ้นบรรทัดใหม่ ไม่ตัดทิ้ง) */
+function legendLayout(lines, LW, f) {
+  var FONT = FP.FONT, cx = document.createElement('canvas').getContext('2d');
+  var rowH = Math.round(64 * f), headH = Math.round(54 * f), locH = Math.round(40 * f);
+  lines.forEach(function (l) {
+    if (l.kind === 'cat') { l.h = headH; return; }
+    if (l.kind === 'loc') {
+      cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; var cw = cx.measureText(l.e.qty + ' ' + (l.unit || 'ถัง')).width;
+      var maxLW = LW - Math.round(100 * f + 24 * f) - cw - Math.round(16 * f);
+      cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT;
+      l.wrap = wrapLegendText(cx, l.e.loc, maxLW, 4); l.lh = Math.round(26 * f);
+      l.h = Math.max(locH, l.wrap.length * l.lh + Math.round(14 * f)); return;
+    }
+    cx.font = '700 ' + Math.round(28 * f) + 'px ' + FONT; var nw = cx.measureText(String(l.n)).width;
+    var maxW = LW - Math.round(100 * f + 24 * f) - nw - Math.round(24 * f);
+    cx.font = '400 ' + Math.round(24 * f) + 'px ' + FONT;
+    l.wrap = wrapLegendText(cx, l.t.name, maxW, 4); l.lh = Math.round(30 * f);
+    l.h = Math.max(rowH, l.wrap.length * l.lh + Math.round(26 * f));
+  });
+}
+function legendHeight(lines, f, LW) {
+  legendLayout(lines, LW, f);
+  return Math.round(80 * f) + lines.reduce(function (a, l) { return a + l.h; }, 0) + Math.round(220 * f);
 }
 function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
   var FONT = FP.FONT, rowH = Math.round(64 * f), headH = Math.round(54 * f), y = ly;
+  legendLayout(lines, LW, f);
   cx.fillStyle = '#f8fafc'; cx.fillRect(lx, ly, LW, H); cx.strokeStyle = '#d1d5db'; cx.lineWidth = Math.max(1, 2 * f); cx.strokeRect(lx, ly, LW, H);
   cx.textBaseline = 'alphabetic'; cx.textAlign = 'left'; cx.fillStyle = '#111827'; cx.font = '700 ' + Math.round(34 * f) + 'px ' + FONT;
   y += Math.round(52 * f); cx.fillText('สัญลักษณ์และจำนวน', lx + Math.round(24 * f), y); y += Math.round(28 * f);
@@ -847,29 +892,23 @@ function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
       cx.fillText(l.c.name, lx + Math.round(50 * f), y + Math.round(38 * f));
       cx.textAlign = 'right'; cx.fillText(l.n + ' รายการ', lx + LW - Math.round(24 * f), y + Math.round(38 * f)); y += headH;
     } else if (l.kind === 'loc') {
-      var e = l.e, lh = Math.round(40 * f), tx0 = lx + Math.round(100 * f);
+      var e = l.e, tx0 = lx + Math.round(100 * f), n0 = l.wrap.length, top0 = y + (l.h - n0 * l.lh) / 2;
       var cnt = e.qty + ' ' + (l.unit || 'ถัง'); cx.textAlign = 'right'; cx.font = '700 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#374151';
-      cx.fillText(cnt, lx + LW - Math.round(24 * f), y + Math.round(27 * f));
-      var cw = cx.measureText(cnt).width, maxLW = LW - Math.round(100 * f + 24 * f) - cw - Math.round(16 * f);
+      cx.fillText(cnt, lx + LW - Math.round(24 * f), top0 + l.lh * 0.78);
       cx.textAlign = 'left'; cx.font = '400 ' + Math.round(20 * f) + 'px ' + FONT; cx.fillStyle = '#4b5563';
-      var ltxt = e.loc; while (cx.measureText(ltxt).width > maxLW && ltxt.length > 3) ltxt = ltxt.slice(0, -2);
-      if (ltxt !== e.loc) ltxt += '…';
-      cx.fillText(ltxt, tx0, y + Math.round(27 * f));
-      y += lh;
+      l.wrap.forEach(function (tl, i) { cx.fillText(tl, tx0, top0 + i * l.lh + l.lh * 0.78); });
+      y += l.h;
     } else {
-      var ic = FP.iconOf(l.t), box = Math.round(52 * f);
+      var ic = FP.iconOf(l.t), box = Math.round(52 * f), ny = l.wrap.length, topT = y + (l.h - ny * l.lh) / 2;
       if (ic && ic.img) {
         var iw = ic.w || 100, ih = ic.h || 100, w = iw >= ih ? box : box * iw / ih, hh = iw >= ih ? box * ih / iw : box;
-        cx.drawImage(ic.img, lx + Math.round(30 * f) + (box - w) / 2, y + Math.round(6 * f) + (box - hh) / 2, w, hh);
+        cx.drawImage(ic.img, lx + Math.round(30 * f) + (box - w) / 2, y + (l.h - box) / 2 + (box - hh) / 2, w, hh);
       }
       cx.fillStyle = '#1f2937'; cx.font = '400 ' + Math.round(24 * f) + 'px ' + FONT; cx.textAlign = 'left';
-      var maxW = LW - Math.round(30 * f + 52 * f + 40 * f + 80 * f);
-      var label = l.t.name; while (cx.measureText(label).width > maxW && label.length > 4) label = label.slice(0, -2);
-      if (label !== l.t.name) label += '…';
-      cx.fillText(label, lx + Math.round(100 * f), y + Math.round(42 * f));
-      cx.textAlign = 'right'; cx.font = '700 ' + Math.round(28 * f) + 'px ' + FONT; cx.fillText(String(l.n), lx + LW - Math.round(24 * f), y + Math.round(42 * f));
-      cx.strokeStyle = '#e5e7eb'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(lx + Math.round(24 * f), y + rowH - 2); cx.lineTo(lx + LW - Math.round(24 * f), y + rowH - 2); cx.stroke();
-      y += rowH;
+      l.wrap.forEach(function (tl, i) { cx.fillText(tl, lx + Math.round(100 * f), topT + i * l.lh + l.lh * 0.78); });
+      cx.textAlign = 'right'; cx.font = '700 ' + Math.round(28 * f) + 'px ' + FONT; cx.fillText(String(l.n), lx + LW - Math.round(24 * f), y + l.h / 2 + Math.round(10 * f));
+      cx.strokeStyle = '#e5e7eb'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(lx + Math.round(24 * f), y + l.h - 2); cx.lineTo(lx + LW - Math.round(24 * f), y + l.h - 2); cx.stroke();
+      y += l.h;
     }
   });
   y += Math.round(24 * f);
@@ -889,7 +928,7 @@ function drawLegendPanel(cx, F, sm, lines, lx, ly, LW, H, f) {
 function renderLegendCanvas(F, o) {
   o = o || {};
   var f = (o.longSide || 2400) / 2400, M = Math.round(36 * f), lg = o.logo !== false && !!FP.LOGO_IMG && o.title !== false, HH = o.title === false ? 0 : Math.round((lg ? 215 : 130) * f), LW = Math.round(1000 * f);
-  var sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType), lines = buildLegendLines(sm, F, o.locs !== false), H = Math.max(legendHeight(lines, f), Math.round(500 * f));
+  var sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType), lines = buildLegendLines(sm, F, o.locs !== false), H = Math.max(legendHeight(lines, f, LW), Math.round(500 * f));
   var W = M + LW + M, Hh = M + HH + H + M;
   var c = document.createElement('canvas'); c.width = W; c.height = Hh;
   var cx = c.getContext('2d'), FONT = FP.FONT;
@@ -916,7 +955,7 @@ function renderFloorCanvas(F, img, o) {
   var M = Math.round(36 * f), HH = o.title === false ? 0 : Math.round(130 * f), LW = o.legend ? Math.round(600 * f) : 0;
   var markers = o.focusType ? FP.displayMarkers(F.id, o.focusType) : FP.markersOf(F.id), sm = focusSm(FP.computeSummary([F.id]).rows[0], o.focusType);
 
-  var lines = LW ? buildLegendLines(sm, F, o.locs !== false) : [], legendH = LW ? legendHeight(lines, f) : 0;
+  var lines = LW ? buildLegendLines(sm, F, o.locs !== false) : [], legendH = LW ? legendHeight(lines, f, LW) : 0;
   var W = M + planW + (LW ? M + LW : 0) + M, Hh = M + HH + Math.max(planH, legendH) + M;
   var c = document.createElement('canvas'); c.width = W; c.height = Hh;
   var cx = c.getContext('2d');

@@ -92,6 +92,22 @@ FP.toggleFocus = function (typeId) {
   if (i >= 0) ids.splice(i, 1); else ids.push(typeId);
   FP.setFocus(ids.join(','));
 };
+/** เพิ่ม/ตั้งจำนวน/นำออก อุปกรณ์ภายในชนิดเดียวกัน ให้หลายตู้พร้อมกัน (commit เดียว = เลิกทำครั้งเดียว)
+ *  act: 'add' บวกจำนวนจากเดิม · 'set' ตั้งจำนวน · 'del' นำชนิดนี้ออก */
+FP.addInnerToMarkers = function (ids, typeId, qty, act) {
+  var t = FP.typeById(typeId); if (!t || !ids || !ids.length) return 0;
+  var q = Math.max(1, Math.round(+qty || 1)); act = act || 'add'; var n = 0;
+  FP.patchMarkers(ids, function (m) {
+    var list = FP.effectiveContents(m).list.map(function (c) { return { name: c.name || '', qty: +c.qty || 0, typeId: c.typeId || '', note: c.note || '' }; });
+    var idx = -1; list.forEach(function (c, i) { if (c.typeId === typeId && idx < 0) idx = i; });
+    if (act === 'del') { if (idx < 0) return {}; list = list.filter(function (c) { return c.typeId !== typeId; }); }
+    else if (idx >= 0) { list[idx].qty = act === 'set' ? q : list[idx].qty + q; if (act === 'set') list = list.filter(function (c, i) { return c.typeId !== typeId || i === idx; }); }
+    else list.push({ name: t.name, qty: q, typeId: typeId, note: '' });
+    n++; return { contents: list };
+  });
+  FP.toast((act === 'del' ? 'นำ ' : act === 'set' ? 'ตั้งจำนวน ' : 'เพิ่ม ') + t.name + (act === 'del' ? ' ออกจาก ' : ' ' + q + ' ให้ ') + n + ' จุด', 'ok');
+  return n;
+};
 FP.markersWithType = function (floorId, typeId) {
   return FP.markersOf(floorId).filter(function (m) { return m.typeId === typeId || FP.innerItems(m).some(function (c) { return c.typeId === typeId; }); });
 };
@@ -509,6 +525,20 @@ function renderProps() {
       al.appendChild(h('button', { class: 'btn sm', onclick: function () { FP.alignSelected(a[0]); } }, a[1]));
     });
     p.appendChild(al);
+    // เพิ่มอุปกรณ์ภายในให้หลายตู้พร้อมกัน (ชนิดเดียวกัน)
+    p.appendChild(h('h4', { text: 'อุปกรณ์ภายใน – ทำพร้อมกัน ' + sel.length + ' จุด' }));
+    var itExt = S.types.filter(function (t) { return t.category === 'ext'; }), itOth = S.types.filter(function (t) { return t.category !== 'ext'; });
+    var itSel = h('select', { id: 'pf_intype', title: 'ชนิดอุปกรณ์ที่จะใส่ในตู้ที่เลือก' }, itExt.concat(itOth).map(function (t) { return h('option', { value: t.id, text: t.name }); }));
+    try { var lastIt = localStorage.getItem('fp_innertype'); if (lastIt && S.types.some(function (t) { return t.id === lastIt; })) itSel.value = lastIt; } catch (e) { }
+    var ip = FP._innerPrefs = FP._innerPrefs || { qty: 1, act: 'add' };
+    var itQty = h('input', { type: 'number', id: 'pf_inqty', min: 1, step: 1, value: ip.qty, style: { width: '64px' }, title: 'จำนวนต่อตู้', disabled: ip.act === 'del', onchange: function () { ip.qty = Math.max(1, Math.round(+itQty.value || 1)); } });
+    var itAct = h('select', { id: 'pf_inact', title: 'วิธีทำ' }, [h('option', { value: 'add', text: 'เพิ่ม (บวกจากเดิม)' }), h('option', { value: 'set', text: 'ตั้งจำนวนเป็น' }), h('option', { value: 'del', text: 'นำชนิดนี้ออก' })]);
+    itAct.value = ip.act;
+    itAct.onchange = function () { ip.act = itAct.value; itQty.disabled = itAct.value === 'del'; };
+    p.appendChild(h('div', { class: 'row wrap' }, itAct, itSel, h('span', { class: 'muted small', text: 'ตู้ละ' }), itQty));
+    p.appendChild(h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+      h('button', { class: 'btn pri', id: 'pf_inbtn', onclick: function () { ip.qty = Math.max(1, Math.round(+itQty.value || 1)); try { localStorage.setItem('fp_innertype', itSel.value); } catch (e) { } FP.addInnerToMarkers(ids, itSel.value, itQty.value, itAct.value); } }, 'ทำกับทุกจุดที่เลือก')));
+    p.appendChild(h('p', { class: 'muted small', text: 'จุดที่ใช้รายการภายในตามชนิดอุปกรณ์ จะถูกคัดลอกเป็น "กำหนดเฉพาะจุด" ก่อนปรับ (รายการอื่นในตู้คงเดิม) · เลิกทำได้ครั้งเดียว' }));
   }
   if (!dis) {
     p.appendChild(h('hr', { class: 's' }));
