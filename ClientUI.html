@@ -270,7 +270,10 @@ function renderTools() {
 function renderToolsCounts() {
   var F = FP.curFloor();
   var counts = {}, cat = {};
-  if (F) FP.markersOf(F.id).forEach(function (m) { counts[m.typeId] = (counts[m.typeId] || 0) + 1; var t = FP.typeById(m.typeId); if (t) cat[t.category] = (cat[t.category] || 0) + 1; });
+  if (F) FP.markersOf(F.id).forEach(function (m) {
+    counts[m.typeId] = (counts[m.typeId] || 0) + 1; var t = FP.typeById(m.typeId); if (t) cat[t.category] = (cat[t.category] || 0) + 1;
+    FP.innerItems(m).forEach(function (c) { counts[c.typeId] = (counts[c.typeId] || 0) + c.qty; });   // อุปกรณ์ภายในตู้ (เช่น ถังดับเพลิงในตู้ Fire Hose) นับรวมด้วย
+  });
   $$('[data-typecount]').forEach(function (el) { var n = counts[el.dataset.typecount] || 0; el.textContent = n; el.style.display = n ? '' : 'none'; });
   $$('[data-catcount]').forEach(function (el) { el.textContent = (cat[el.dataset.catcount] || 0) + ' จุด'; });
 }
