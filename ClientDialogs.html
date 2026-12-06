@@ -179,7 +179,7 @@ FP.openSummaryModal = function () {
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn', onclick: function () { downloadBlob(new Blob([toCsv(summaryRows(sm, withAreas))], { type: 'text/csv;charset=utf-8' }), 'สรุปอุปกรณ์' + dateSuffix() + '.csv'); } }, ico('download'), 'CSV')));
     var wrap = h('div', { style: { overflow: 'auto', maxHeight: '56vh', border: '1px solid var(--line)', borderRadius: '10px' } });
-    var t = h('table', { class: 't' });
+    var t = h('table', { class: 't sumtbl' });
     var r1 = h('tr', null, h('th', { rowspan: 2, text: 'ชั้น' }), h('th', { rowspan: 2, text: 'กลุ่ม' }));
     cats.forEach(function (x) { r1.appendChild(h('th', { colspan: x.ts.length, style: { textAlign: 'center', color: x.c.color }, text: x.c.name })); });
     r1.appendChild(h('th', { rowspan: 2, class: 'n', text: 'รวม' })); t.appendChild(r1);
@@ -200,6 +200,9 @@ FP.openSummaryModal = function () {
     cats.forEach(function (x) { x.ts.forEach(function (tt) { tot.appendChild(h('td', { class: 'n', text: sm.tot.byType[tt.id] || 0 })); }); });
     tot.appendChild(h('td', { class: 'n', text: sm.tot.total })); t.appendChild(tot);
     wrap.appendChild(t); body.appendChild(wrap);
+    // หัวตาราง 2 แถว: แถวที่ 2 ต้องค้างใต้แถวแรก (ไม่ทับกัน) เมื่อเลื่อนดูข้อมูลด้านล่าง
+    function stickHead() { var c1 = r1.querySelector('th[colspan]'); if (!c1) return; var h1 = c1.offsetHeight; if (h1) Array.prototype.forEach.call(r2.children, function (th) { th.style.top = h1 + 'px'; }); }
+    stickHead(); if (window.requestAnimationFrame) requestAnimationFrame(stickHead);
     if (sm.tot.inner) body.appendChild(h('p', { class: 'muted small', text: 'ตัวเลขรวมอุปกรณ์ที่อยู่ภายในตู้ Fire Hose ด้วย (' + sm.tot.inner + ' รายการ เช่น ถังดับเพลิงในตู้) – ตั้งได้ที่ "อุปกรณ์ภายใน" ของชนิด/จุด ซึ่งต้องเลือกชนิดอุปกรณ์ให้ตรงกับชนิดที่ใช้นับ' }));
 
     // หมวด + สถานะ

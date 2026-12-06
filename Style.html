@@ -164,7 +164,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background
 .tablewrap{overflow:auto;border:1px solid var(--line);border-radius:var(--r2)}
 table.t{width:100%;border-collapse:collapse;font-size:13px}
 table.t th,table.t td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
-table.t th{background:var(--panel2);font-weight:600;color:var(--ink2);position:sticky;top:0;z-index:1;font-size:12px}
+table.t th{background:var(--panel2);font-weight:600;color:var(--ink2);position:sticky;top:0;z-index:1;font-size:12px;box-shadow:inset 0 -1px 0 var(--line)}
 table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 table.t tr.tot td{font-weight:700;background:var(--panel2)}
 table.t tr.clk{cursor:pointer}
@@ -522,6 +522,7 @@ body.phone .mtabs{overflow-x:auto;white-space:nowrap;scrollbar-width:none}
 body.phone .mtabs::-webkit-scrollbar{display:none}
 body.phone table.t{font-size:13px}
 body.phone .md-b table{display:block;overflow-x:auto;white-space:nowrap}
+body.phone .md-b table.sumtbl{display:table;overflow:visible;white-space:normal;width:max-content;min-width:100%}
 body.phone #toasts{top:calc(var(--toph) + 8px);max-width:92vw}
 body.phone #toasts .toast{font-size:14px}
 body.phone .usermenu{max-width:92vw}
