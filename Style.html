@@ -424,6 +424,24 @@ body.phone #app{grid-template-columns:minmax(0,1fr);grid-template-rows:var(--top
 body.phone #topbar{height:var(--toph);padding:env(safe-area-inset-top,0px) max(10px,env(safe-area-inset-right,0px)) 0 max(10px,env(safe-area-inset-left,0px));gap:6px}
 body.phone #topbar>#grpDisplay,body.phone #topbar>#saveState,body.phone #topbar>#btnRefresh,body.phone #topbar>#btnSummary,body.phone #topbar>#btnExport,body.phone #topbar>#btnSettings,body.phone #topbar>#btnHelp,body.phone #topbar .sep,body.phone #topbar .grp-undo,body.phone #topbar .grp-zoom,body.phone #topbar .only-narrow,body.phone #topbar #userChip,body.phone #topbar .spacer{display:none!important}
 body.phone .brand{gap:0}
+/* ---------- ระหว่างโหลด (ก่อนเข้าโหมดโทรศัพท์): จัดวางแบบโทรศัพท์ตั้งแต่แรก ----------
+ * html.pre-phone ถูกใส่โดยสคริปต์ใน <head> · พอโหลดเสร็จ body.phone ทำงานตามเดิม (ฟุตเตอร์ถูกซ่อน) */
+html.pre-phone body:not(.phone){--toph:calc(54px + env(safe-area-inset-top,0px))}
+html.pre-phone body:not(.phone) #app{grid-template-columns:minmax(0,1fr);grid-template-rows:var(--toph) minmax(0,1fr) calc(24px + env(safe-area-inset-bottom,0px));height:100vh;height:100dvh;width:100%;overflow:hidden}
+html.pre-phone body:not(.phone) #left,html.pre-phone body:not(.phone) #right{display:none}
+html.pre-phone body:not(.phone) #topbar{height:var(--toph);padding:env(safe-area-inset-top,0px) max(10px,env(safe-area-inset-right,0px)) 0 max(10px,env(safe-area-inset-left,0px));gap:6px;overflow:hidden}
+html.pre-phone body:not(.phone) #topbar>*:not(.brand):not(.grp-floor){display:none!important}
+html.pre-phone body:not(.phone) #topbar::after{content:"";flex:none;width:42px;height:42px}   /* กันที่ให้ปุ่ม ⋯ ที่จะมาทีหลัง */
+html.pre-phone body:not(.phone) .brand{gap:0}
+html.pre-phone body:not(.phone) .brand .brandlogo{height:30px!important;width:calc(30px * 3.094)!important}
+html.pre-phone body:not(.phone) .brand .logo{width:28px;height:28px}
+html.pre-phone body:not(.phone) #appTitle{display:none}
+html.pre-phone body:not(.phone) #topbar .grp-floor{flex:1;min-width:0}
+html.pre-phone body:not(.phone) #floorSelect{flex:1 1 0;width:0;min-width:0!important;max-width:none!important;height:42px}
+html.pre-phone body:not(.phone) .btn{height:42px;padding:0 14px;border-radius:12px}
+html.pre-phone body:not(.phone) .btn.icon{width:42px;padding:0}
+html.pre-phone body:not(.phone) #appFooter{height:auto;padding:0 8px env(safe-area-inset-bottom,0px);letter-spacing:.14em;white-space:nowrap;overflow:hidden;text-align:center}
+
 body.phone .brand .brandlogo{height:30px!important;width:calc(30px * 3.094)!important}
 body.phone .brand .logo{width:28px;height:28px}
 body.phone #appTitle{display:none}

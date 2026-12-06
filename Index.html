@@ -37,6 +37,17 @@ window.FPStore = {
 })();
 </script>
 <script>window.SHARE_TOKEN = <?!= JSON.stringify(shareToken || '').replace(/</g, '\\u003c') ?>; window.APP_URL = <?!= JSON.stringify(appUrl || '').replace(/</g, '\\u003c') ?>; window.FOOTER_TEXT = <?!= JSON.stringify(footerText).replace(/</g, '\\u003c') ?>; window.EMBEDDED = <?!= embedded ? 'true' : 'false' ?>;</script>
+<script>
+/* จอเล็ก: ใส่คลาส pre-phone ตั้งแต่ก่อนวาดหน้าแรก เพื่อให้หน้า "กำลังโหลด" จัดวางแบบโทรศัพท์
+ * (แถบบน/โลโก้/ฟุตเตอร์) ตั้งแต่แรก ไม่กระพริบเป็นเลย์เอาต์เดสก์ท็อป · เงื่อนไขเดียวกับ wantPhone() ใน ClientMobile */
+(function () {
+  try {
+    var m = 'auto'; try { var v = localStorage.getItem('fp_phone'); if (v === 'on' || v === 'off') m = v; } catch (e) { }
+    var w = window.matchMedia, ph = m === 'on' || (m === 'auto' && w && (w('(max-width: 820px)').matches || w('(max-height: 520px) and (pointer: coarse)').matches));
+    if (ph) document.documentElement.classList.add('pre-phone');
+  } catch (e) { }
+})();
+</script>
 <?!= include('Style'); ?>
 </head>
 <body>

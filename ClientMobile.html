@@ -297,7 +297,7 @@ function updateBackPill() {
     document.body.appendChild(backPill);
   } else if (!need && backPill) { backPill.remove(); backPill = null; }
 }
-function apply() { if (wantPhone()) enter(); else leave(); updateBackPill(); }
+function apply() { if (wantPhone()) enter(); else leave(); updateBackPill(); if (!active) document.documentElement.classList.remove('pre-phone'); }
 
 /* ---------------------------------------------------------- save-state dot on the "more" button */
 var saveObs = null;
