@@ -61,6 +61,7 @@ var ICON_PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
   download: '<path d="M12 4v12m-5-5 5 5 5-5M4 20h16"/>',
+  save: '<path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
@@ -925,7 +926,36 @@ function setSave(state, msg) {
   el.className = state;
   el.textContent = msg || ({ ok: 'บันทึกแล้ว', busy: 'กำลังบันทึก…', err: 'บันทึกไม่สำเร็จ', dirty: 'มีการแก้ไข…' }[state] || '');
   if (state === 'err') el.title = S.saveErr || '';
+  syncSaveBtn();
 }
+/** ปุ่มบันทึกเอง (กันพลาด): สีเด่นเมื่อมีรายการรอบันทึก · ปิดชั่วคราวระหว่างบันทึก */
+function syncSaveBtn() {
+  var b = $('#btnSave'); if (!b) return;
+  var st = S.saveState || 'ok', lab = b.querySelector('.sl');
+  b.classList.toggle('dirty', st === 'dirty' || st === 'err'); b.classList.toggle('busy', st === 'busy'); b.classList.toggle('errs', st === 'err');
+  b.disabled = st === 'busy';
+  if (lab) lab.textContent = st === 'busy' ? 'กำลังบันทึก…' : 'บันทึก';
+}
+/** บันทึกทันที (ไม่รอตัวจับเวลา) แล้วแจ้งผล · รอรอบที่กำลังบันทึกอยู่ให้เสร็จก่อน */
+var saveNowBusy = false;
+function saveNow() {
+  if (!canEdit()) return Promise.resolve();
+  if (saveNowBusy) return Promise.resolve();
+  saveNowBusy = true; clearTimeout(flushTimer);
+  var had = hasPending(), tries = 0;
+  function step() {
+    if (S.saving) return new Promise(function (r) { setTimeout(r, 150); }).then(step);
+    if (!S.dirty.ups.size && !S.dirty.dels.size) return Promise.resolve();
+    if (++tries > 5) return Promise.resolve();
+    return flush().then(function () { return S.saveErr ? null : step(); });
+  }
+  return step().then(function () {
+    saveNowBusy = false;
+    if (S.dirty.ups.size || S.dirty.dels.size || S.saveErr) { syncSaveBtn(); return; }   // flush แจ้งข้อผิดพลาดเองแล้ว
+    setSave('ok'); toast(had ? 'บันทึกแล้ว' : 'บันทึกแล้ว – ไม่มีรายการค้าง', 'ok');
+  }, function () { saveNowBusy = false; });
+}
+FP.saveNow = saveNow;
 var flushTimer = null;
 function schedFlush(ms) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, ms == null ? 1200 : ms); }
 
@@ -1407,6 +1437,7 @@ function normKey(e) {
 FP.normKey = normKey;
 function onKey(e) {
   var key = normKey(e), tg = e.target, ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && (key === 's' || key === 'S')) { e.preventDefault(); if (canEdit()) saveNow(); return; }   // Ctrl+S = บันทึกเดี๋ยวนี้ (แม้โฟกัสอยู่ในช่องพิมพ์)
   // รายการเลือก (select) ที่ค้างโฟกัสอยู่: ยังใช้ Ctrl+คีย์ลัดได้ (ปุ่มธรรมดายังเป็นการค้นหาในรายการ)
   if (tg && /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) && key !== 'Escape' && !(tg.tagName === 'SELECT' && ctrl)) {
     // ช่องที่ไม่ได้พิมพ์ข้อความ (สไลเดอร์/ติ๊กถูก) ยังใช้คีย์ลัดได้ ยกเว้นลูกศรของสไลเดอร์
@@ -1565,6 +1596,7 @@ function boot() {
   // ไอคอนปุ่ม
   var ib = { btnLeft: 'menu', btnRight: 'layers', floorPrev: 'left', floorNext: 'right', btnUndo: 'undo', btnRedo: 'redo', zoomOut: 'zout', zoomIn: 'zin', zoomFit: 'fit', btnSettings: 'settings', btnHelp: 'help', optGridCfg: 'grid' };
   Object.keys(ib).forEach(function (id) { var b = $('#' + id); if (b) b.appendChild(ico(ib[id])); });
+  var bsv = $('#btnSave'); if (bsv) { bsv.append(ico('save'), h('span', { class: 'sl hide-narrow', text: 'บันทึก' })); bsv.onclick = function () { saveNow(); }; syncSaveBtn(); }
   $('#btnRefresh').append(ico('refresh'), h('span', { class: 'hide-md', text: 'รีเฟรช' }));
   $('#btnSummary').append(ico('chart'), h('span', { class: 'hide-narrow', text: 'สรุป' }));
   $('#btnExport').append(ico('download'), h('span', { class: 'hide-narrow', text: 'ส่งออก' }));

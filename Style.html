@@ -235,6 +235,12 @@ html:not([data-theme=dark]) input[type=range],html:not([data-theme=dark]) input[
 body.viewer .only-edit,body:not(.admin) .only-admin,body:not(.real-admin) .only-realadmin{display:none!important}
 body.phone #btnMode{display:none!important}
 #btnMode{flex:none}#btnMode.on{background:var(--lime);color:#0b0c10;border-color:var(--lime)}
+#btnSave{flex:none}#btnSave svg{width:16px;height:16px}
+#btnSave.dirty{background:var(--lime);color:#0b0c10;border-color:var(--lime);font-weight:600}
+#btnSave.errs{background:var(--danger);color:#fff;border-color:var(--danger)}
+#btnSave.busy{opacity:.7}
+body.phone #topbar>#btnSave{padding:0 10px}
+body.phone #topbar>#btnSave:not(.dirty):not(.errs):not(.busy){display:none!important}   /* โทรศัพท์: โผล่บนแถบบนเฉพาะตอนมีรายการรอบันทึก (ปุ่มถาวรอยู่ในเมนูเพิ่มเติม) */
 .auth-card{position:relative}
 .bgset{display:grid;grid-template-columns:minmax(180px,260px) 1fr;gap:16px;align-items:start}
 .bgprev{position:relative;aspect-ratio:16/10;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel2) center/cover no-repeat;display:grid;place-items:center;color:var(--ink3);font-size:12px;text-align:center;padding:8px}

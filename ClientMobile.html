@@ -162,7 +162,7 @@ function revealSelection() {
 }
 
 /* ---------------------------------------------------------- "more" menu */
-var MOVE_IDS = ['#grpDisplay', '#btnRefresh', '#btnSummary', '#btnExport', '#btnSettings', '#btnHelp', '#saveState'];
+var MOVE_IDS = ['#grpDisplay', '#btnRefresh', '#btnSummary', '#btnExport', '#btnSettings', '#btnHelp', '#saveState', '#btnSave'];
 function openMore() {
   closeSheets();
   if (more) return;
@@ -203,8 +203,8 @@ function openMore() {
   document.body.appendChild(moreBack); document.body.appendChild(more);
   // ย้ายปุ่มจริง
   var d = $('#grpDisplay'); if (d) { disp.appendChild(d); }
-  addLbl('#btnSettings', 'ตั้งค่า · ผู้ใช้ · ลิงก์ผู้ชม'); addLbl('#btnHelp', 'วิธีใช้');
-  ['#saveState', '#btnSummary', '#btnExport', '#btnRefresh', '#btnSettings', '#btnHelp'].forEach(function (sel) { var el = $(sel); if (el) { acts.appendChild(el); if (sel !== '#saveState') el.addEventListener('click', closeMoreSoon); } });
+  addLbl('#btnSave', 'บันทึกเดี๋ยวนี้'); addLbl('#btnSettings', 'ตั้งค่า · ผู้ใช้ · ลิงก์ผู้ชม'); addLbl('#btnHelp', 'วิธีใช้');
+  ['#saveState', '#btnSave', '#btnSummary', '#btnExport', '#btnRefresh', '#btnSettings', '#btnHelp'].forEach(function (sel) { var el = $(sel); if (el) { acts.appendChild(el); if (sel !== '#saveState' && sel !== '#btnSave') el.addEventListener('click', closeMoreSoon); } });
   document.body.classList.add('more-open');
   requestAnimationFrame(function () { more.classList.add('in'); moreBack.classList.add('in'); });
 }
