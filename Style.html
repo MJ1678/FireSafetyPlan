@@ -43,12 +43,12 @@ h1,h2,h3,h4,.brand,.md-h{font-family:var(--head)}
 #topbar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--glass);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);border-bottom:1px solid var(--line);z-index:30;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}
 #topbar::-webkit-scrollbar{display:none}
 /* ฟุตเตอร์บาง ๆ */
-#appFooter,.hse-line{display:flex;align-items:center;justify-content:center;gap:8px;font-size:10px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--ink3);user-select:none}
+#appFooter,.hse-line{display:flex;align-items:center;justify-content:center;gap:8px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--ink3);user-select:none}
 body.no-footer #app{grid-template-rows:56px 1fr}
 html.pre-phone body.no-footer:not(.phone) #app{grid-template-rows:var(--toph) minmax(0,1fr)}
 body.no-footer #appFooter{display:none}
 #appFooter{grid-column:1/-1;height:22px;border-top:1px solid var(--line);background:var(--panel)}
-.auth-card .foot.hse{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:22px;font-size:10px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--ink3)}
+.auth-card .foot.hse{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:22px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--ink3)}
 .hse-line{margin-top:14px;padding:6px 0}
 #left,#right{background:var(--panel);overflow:hidden;display:flex;flex-direction:column;min-height:0}
 #left{border-right:1px solid var(--line)}
@@ -441,7 +441,7 @@ html.pre-phone body:not(.phone) #topbar .grp-floor{flex:1;min-width:0}
 html.pre-phone body:not(.phone) #floorSelect{flex:1 1 0;width:0;min-width:0!important;max-width:none!important;height:42px}
 html.pre-phone body:not(.phone) .btn{height:42px;padding:0 14px;border-radius:12px}
 html.pre-phone body:not(.phone) .btn.icon{width:42px;padding:0}
-html.pre-phone body:not(.phone) #appFooter{height:auto;min-height:24px;padding:4px 10px calc(4px + env(safe-area-inset-bottom,0px));letter-spacing:.12em;line-height:1.5;white-space:normal;text-align:center;overflow-wrap:anywhere}
+html.pre-phone body:not(.phone) #appFooter{height:auto;min-height:24px;padding:4px 10px calc(4px + env(safe-area-inset-bottom,0px));letter-spacing:.04em;line-height:1.5;white-space:normal;text-align:center;overflow-wrap:anywhere}
 
 body.phone .brand .brandlogo{height:30px!important;width:calc(30px * 3.094)!important}
 body.phone .brand .logo{width:28px;height:28px}
