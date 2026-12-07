@@ -134,7 +134,16 @@ function isAdmin() { return S.user.role === 'admin' && !isViewing(); }
  * ทุกคำสั่งไปที่เซิร์ฟเวอร์ผ่าน api_call(token, ชื่อคำสั่ง, [อาร์กิวเมนต์]) – เซิร์ฟเวอร์ตรวจโทเค็นและสิทธิ์ทุกครั้ง
  * token = โทเค็นล็อกอิน หรือโทเค็นลิงก์ผู้ชม (sh.…)  */
 var AUTH = { token: '', share: false, remember: false };
-function storageGet(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+/* โทเค็นเก็บใน sessionStorage (ไม่จำ) / localStorage (จำ) · ถ้าเบราว์เซอร์บล็อก storage ในเฟรม (เช่น Safari/โหมดความเป็นส่วนตัว) ใช้คุกกี้สำรอง */
+function cookieGet(k) { try { var m = document.cookie.match(new RegExp('(?:^|; )' + k + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; } }
+function cookieSet(k, v, maxAge) { try { document.cookie = k + '=' + encodeURIComponent(v) + (maxAge ? '; max-age=' + Math.max(60, Math.floor(maxAge)) : '') + '; path=/; SameSite=None; Secure'; } catch (e) { } }
+function cookieDel(k) { try { document.cookie = k + '=; max-age=0; path=/; SameSite=None; Secure'; } catch (e) { } }
+function storageGet(k) {
+  var v = '';
+  try { v = sessionStorage.getItem(k) || ''; } catch (e) { }
+  if (!v) { try { v = localStorage.getItem(k) || ''; } catch (e) { } }
+  return v || cookieGet(k);
+}
 function loadStoredToken() {
   try {
     var o = JSON.parse(storageGet('fp_auth') || 'null');
@@ -149,9 +158,11 @@ function saveToken(token, exp, remember) {
   AUTH.token = token; AUTH.remember = !!remember;
   var v = JSON.stringify({ token: token, exp: exp || 0, remember: !!remember });
   clearStoredToken();
-  try { (remember ? localStorage : sessionStorage).setItem('fp_auth', v); } catch (e) { }
+  var ok = false;
+  try { var st = remember ? localStorage : sessionStorage; st.setItem('fp_auth', v); ok = st.getItem('fp_auth') === v; } catch (e) { }
+  if (!ok) cookieSet('fp_auth', v, remember && exp ? exp - Date.now() / 1000 : 0);   // storage ใช้ไม่ได้ → คุกกี้ (จำ = อยู่ถึงวันหมดอายุ, ไม่จำ = หายเมื่อปิดเบราว์เซอร์)
 }
-function clearStoredToken() { try { sessionStorage.removeItem('fp_auth'); } catch (e) { } try { localStorage.removeItem('fp_auth'); } catch (e) { } }
+function clearStoredToken() { try { sessionStorage.removeItem('fp_auth'); } catch (e) { } try { localStorage.removeItem('fp_auth'); } catch (e) { } cookieDel('fp_auth'); }
 
 function apiError(e, silent) {
   var msg = String((e && e.message) || e || '').replace(/^Error:\s*/, '');
@@ -341,7 +352,7 @@ function displayMarkers(floorId, focus) {   // focus: ไม่ส่ง = ใ�
     var slot = 0;
     ids.forEach(function (id) {   // เรียงตามลำดับที่ผู้ใช้เลือก
       if (!q[id]) return;
-      out.push(Object.assign({}, m, { typeId: id, size: typeSize(m), angle: 0, color: '', labelColor: '', frame: '', hideLabel: '', contents: null, _virt: true, _qty: q[id], _from: m.typeId, _slot: slot++, _slots: n }));
+      out.push(Object.assign({}, m, { typeId: id, size: typeSize(m), angle: 0, color: '', labelColor: '', frame: '', hideLabel: '', contents: null, attrs: null, _virt: true, _qty: q[id], _from: m.typeId, _slot: slot++, _slots: n }));
     });
   });
   return out;
@@ -960,7 +971,7 @@ var flushTimer = null;
 function schedFlush(ms) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, ms == null ? 1200 : ms); }
 
 function serverMarker(m) {
-  return { id: m.id, floorId: m.floorId, typeId: m.typeId, x: m.x, y: m.y, size: m.size || 0, angle: m.angle || 0, code: m.code || '', label: m.label || '', status: m.status || 'installed', serial: m.serial || '', expire: m.expire || '', note: m.note || '', hideLabel: m.hideLabel || '', frame: m.frame || '', color: m.color || '', labelColor: m.labelColor || '', contents: m.contents || null,
+  return { id: m.id, floorId: m.floorId, typeId: m.typeId, x: m.x, y: m.y, size: m.size || 0, angle: m.angle || 0, code: m.code || '', label: m.label || '', status: m.status || 'installed', serial: m.serial || '', expire: m.expire || '', note: m.note || '', hideLabel: m.hideLabel || '', frame: m.frame || '', color: m.color || '', labelColor: m.labelColor || '', contents: m.contents || null, attrs: m.attrs || null,
     baseAt: S.recreated.has(m.id) ? '' : (m.updatedAt || '') };   // เวลาแก้ล่าสุดที่เรารู้ – ให้เซิร์ฟเวอร์ตรวจว่ามีใครแก้/ลบไปก่อนหรือไม่ (จุดที่เพิ่งสร้าง/กู้คืน = ว่าง)
 }
 
@@ -1089,7 +1100,7 @@ function nextCode(typeId, F, extraTaken) {
   return head + String(max + 1).padStart(2, '0');
 }
 function newMarker(typeId, F, nx, ny, taken) {
-  return { id: uid(), floorId: F.id, typeId: typeId, x: nx, y: ny, size: 0, angle: 0, code: nextCode(typeId, F, taken), label: '', status: 'installed', serial: '', expire: '', note: '', hideLabel: '', frame: '', color: '', labelColor: '', contents: null };
+  return { id: uid(), floorId: F.id, typeId: typeId, x: nx, y: ny, size: 0, angle: 0, code: nextCode(typeId, F, taken), label: '', status: 'installed', serial: '', expire: '', note: '', hideLabel: '', frame: '', color: '', labelColor: '', contents: null, attrs: null };
 }
 function placeAt(sx, sy) {
   var F = curFloor(), g = G(); if (!F || !g || !S.placeType) return;

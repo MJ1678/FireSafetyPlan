@@ -60,6 +60,21 @@ for (const bound of [true, false]) {
     assert.strictEqual(r.added, 1); assert.strictEqual(call('api_getMarkers').filter(m => m.id === 'd1').length, 1);
   });
 
+  // ---------- per-marker attrs (ข้อมูลตามชนิด แก้เฉพาะจุด) ----------
+  t('per-marker attrs: stored, sanitised, round-trip; blank/absent = null (use the type values)', () => {
+    call('api_saveMarkers', f1.id, [mk('at1', f1.id, { attrs: { 'มีถังดับเพลิงในตู้': 'ไม่มี', '  ': 'x', 'ยาว': 'y'.repeat(300) } }), mk('at2', f1.id), mk('at3', f1.id, { attrs: {} }), mk('at4', f1.id, { attrs: 'bad' })], []);
+    assert.deepStrictEqual(Object.keys(get('at1').attrs), ['มีถังดับเพลิงในตู้', 'ยาว']); assert.strictEqual(get('at1').attrs['มีถังดับเพลิงในตู้'], 'ไม่มี'); assert.strictEqual(get('at1').attrs['ยาว'].length, 120);
+    assert.strictEqual(get('at2').attrs, null); assert.strictEqual(get('at3').attrs, null); assert.strictEqual(get('at4').attrs, null);
+    const b = get('at1').updatedAt; call('api_saveMarkers', f1.id, [mk('at1', f1.id, { attrs: null, baseAt: b })], []); assert.strictEqual(get('at1').attrs, null);   // reset to the type values
+  });
+  t('per-marker attrs are hidden from share links without "details"', () => {
+    call('api_saveMarkers', f1.id, [mk('at5', f1.id, { attrs: { a: 'b' } })], []);
+    const l = call('api_saveShare', { name: 'nodetail', floors: [f1.id], details: false }).find(x => x.name === 'nodetail');
+    assert.strictEqual(env.as(l.token)('api_getMarkers').find(m => m.id === 'at5').attrs, null);
+    const l2 = call('api_saveShare', { name: 'detail', floors: [f1.id], details: true }).find(x => x.name === 'detail');
+    assert.deepStrictEqual(env.as(l2.token)('api_getMarkers').find(m => m.id === 'at5').attrs, { a: 'b' });
+  });
+
   // ---------- poll version ----------
   t('pollMarkers: same version -> no payload; any save changes the version', () => {
     const p0 = call('api_pollMarkers', ''); assert(Array.isArray(p0.list) && p0.ver);

@@ -46,6 +46,15 @@ FP.logoReady = new Promise(function (res) {
 function daysUntil(s) { if (!s) return null; var d = new Date(s + 'T00:00:00'); if (isNaN(d)) return null; var n = new Date(); n.setHours(0, 0, 0, 0); return Math.round((d - n) / 86400000); }
 
 /* --------------------------------------------------- contents (อุปกรณ์ภายใน) */
+/** ข้อมูลประจำชนิด + ค่าที่แก้เฉพาะจุด: { keys:[ชื่อ], map:{ชื่อ:ค่าที่ใช้จริง}, over:{ชื่อ:true ถ้าแก้เฉพาะจุด} } */
+FP.effectiveAttrs = function (m) {
+  var t = FP.typeById(m.typeId), ta = (t && t.attrs) || {}, ma = (m && m.attrs) || {};
+  var keys = Object.keys(ta); Object.keys(ma).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+  var map = {}, over = {};
+  keys.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(ma, k)) { map[k] = ma[k]; over[k] = true; } else map[k] = ta[k] || ''; });
+  return { keys: keys, map: map, over: over };
+};
+
 /** รายการที่ใช้กับ marker: ถ้า marker กำหนดเอง (array) ใช้ของ marker, ไม่งั้นใช้ของชนิด */
 FP.effectiveContents = function (m) {
   var t = FP.typeById(m.typeId);
@@ -116,10 +125,11 @@ FP.detailCard = function (m, o) {
   }
   if (meta.children.length) card.appendChild(meta);
   if (t && t.desc) card.appendChild(h('p', { class: 'dc-desc', text: t.desc }));
-  if (t && t.attrs && Object.keys(t.attrs).some(function (k) { return t.attrs[k]; })) {
+  var ea = FP.effectiveAttrs(m);
+  if (ea.keys.some(function (k) { return ea.map[k]; })) {
     card.appendChild(h('h5', { text: 'ข้อมูลประจำชนิด' }));
     var tb = h('table', { class: 't' });
-    Object.keys(t.attrs).forEach(function (k) { if (t.attrs[k]) tb.appendChild(h('tr', null, h('td', { class: 'muted', text: k }), h('td', { text: t.attrs[k] }))); });
+    ea.keys.forEach(function (k) { if (ea.map[k]) tb.appendChild(h('tr', null, h('td', { class: 'muted', text: k }), h('td', { text: ea.map[k] }))); });
     card.appendChild(tb);
   }
   var ec = FP.effectiveContents(m);

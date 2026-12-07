@@ -426,7 +426,7 @@ function renderProps() {
   var dis = !canEdit();
   function lockRun(fn) { UI.lockProps = true; try { fn(); } finally { UI.lockProps = false; } }
 
-  var typeSel = typeSelect(common(sel, 'typeId'), function (v) { FP.patchMarkers(ids, { typeId: v }); }, { mixed: common(sel, 'typeId') === undefined });
+  var typeSel = typeSelect(common(sel, 'typeId'), function (v) { FP.patchMarkers(ids, { typeId: v, attrs: null }); }, { mixed: common(sel, 'typeId') === undefined });
   typeSel.disabled = dis; p.appendChild(fieldRow('ชนิดอุปกรณ์', typeSel));
 
   if (one) {
@@ -514,12 +514,25 @@ function renderProps() {
     else if (ec.list.length) p.appendChild(h('ul', { class: 'ct-list' }, ec.list.map(function (c) { return h('li', null, h('span', { text: c.name }), h('b', { text: '×' + c.qty })); })));
     else p.appendChild(h('p', { class: 'muted small', text: 'ชนิดนี้ยังไม่มีรายการอุปกรณ์ภายใน – ตั้งได้ที่ "จัดการชนิด/หมวด" หรือเลือก "กำหนดเฉพาะจุดนี้"' }));
     p.appendChild(h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: function () { FP.openDetail(m0.id); } }, ico('info'), 'ดูการ์ดรายละเอียด'));
-    var tt = FP.typeById(m0.typeId);
-    if (tt && tt.attrs && Object.keys(tt.attrs).some(function (k) { return tt.attrs[k]; })) {
-      p.appendChild(h('h4', { text: 'ข้อมูลตามชนิด' }));
-      var tb = h('table', { class: 't' });
-      Object.keys(tt.attrs).forEach(function (k) { if (tt.attrs[k]) tb.appendChild(h('tr', null, h('td', { class: 'muted', text: k }), h('td', { text: tt.attrs[k] }))); });
+    var tt = FP.typeById(m0.typeId), ea = FP.effectiveAttrs(m0);
+    if (ea.keys.length) {
+      var nOver = ea.keys.filter(function (k) { return ea.over[k]; }).length;
+      p.appendChild(h('h4', null, 'ข้อมูลตามชนิด', h('span', { class: 'muted small', text: nOver ? '  แก้เฉพาะจุดนี้ ' + nOver + ' รายการ' : '' })));
+      var tb = h('div', { class: 'attr-grid' });
+      ea.keys.forEach(function (k, i) {
+        var tv = (tt && tt.attrs && tt.attrs[k]) || '';
+        tb.appendChild(h('div', { class: 'attr-row' + (ea.over[k] ? ' over' : '') },
+          h('div', { class: 'attr-head' }, h('label', { class: 'f', for: 'pf_attr' + i, text: k }),
+            ea.over[k] ? h('span', { class: 'attr-tag', title: 'ค่าของชนิดคือ: ' + (tv || '(ว่าง)'), text: 'เฉพาะจุดนี้' }) : null),
+          h('input', { type: 'text', id: 'pf_attr' + i, value: ea.map[k], placeholder: tv || '(ว่าง)', disabled: dis, maxlength: 120, onchange: function (e) {
+            var v = e.target.value.trim(), cur = Object.assign({}, m0.attrs || {});
+            if (v === tv) delete cur[k]; else cur[k] = v;   // เท่าค่าของชนิด = เลิกแก้เฉพาะจุด
+            FP.patchMarkers(ids, { attrs: Object.keys(cur).length ? cur : null }, 'attrs');
+          } })));
+      });
       p.appendChild(tb);
+      if (nOver && !dis) p.appendChild(h('button', { class: 'btn sm', style: { marginTop: '6px' }, onclick: function () { FP.patchMarkers(ids, { attrs: null }); } }, 'ใช้ค่าตามชนิดทั้งหมด'));
+      if (!dis) p.appendChild(h('p', { class: 'muted small', style: { marginTop: '6px' }, text: 'แก้ค่าในช่องได้เฉพาะจุดนี้ (ไม่กระทบจุดอื่น/ชนิด) · ถ้าตู้นี้ไม่มีถังดับเพลิง ให้ตั้ง "อุปกรณ์ภายใน" เป็น "กำหนดเฉพาะจุดนี้" แล้วลบถังออกด้วย ตารางสรุปจึงนับถูก' }));
     }
   } else if (!dis) {
     p.appendChild(h('h4', { text: 'จัดแนว' }));

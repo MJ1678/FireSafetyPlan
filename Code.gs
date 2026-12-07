@@ -28,7 +28,7 @@ var HEADERS = {
   Categories: ['id', 'name', 'prefix', 'color', 'fields', 'order'],
   ItemTypes: ['id', 'category', 'name', 'iconId', 'size', 'color', 'attrs', 'active', 'order', 'hideLabel', 'hideFrame', 'desc', 'contents', 'labelColor'],
   Icons: ['id', 'name', 'fileId', 'createdAt', 'createdBy'],
-  Markers: ['id', 'floorId', 'floorName', 'typeId', 'typeName', 'category', 'x', 'y', 'size', 'angle', 'code', 'label', 'status', 'serial', 'expire', 'note', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'hideLabel', 'contents', 'frame', 'color', 'labelColor'],
+  Markers: ['id', 'floorId', 'floorName', 'typeId', 'typeName', 'category', 'x', 'y', 'size', 'angle', 'code', 'label', 'status', 'serial', 'expire', 'note', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'hideLabel', 'contents', 'frame', 'color', 'labelColor', 'attrs'],
   Users: ['id', 'userKey', 'hint', 'displayName', 'role', 'salt', 'passHash', 'iter', 'active', 'mustChange', 'floors', 'expires', 'createdAt', 'createdBy', 'lastLogin', 'fails', 'lockUntil', 'ver'],
   ShareLinks: ['id', 'name', 'nonce', 'floors', 'cats', 'types', 'details', 'summary', 'notes', 'exportImg', 'expires', 'active', 'createdAt', 'createdBy', 'views', 'lastViewed', 'note'],
   Log: ['time', 'user', 'action', 'floorId', 'detail']
@@ -238,6 +238,18 @@ function parseContents_(v) {
   });
   return out;
 }
+/** ข้อมูลประจำจุด (แทนค่าของชนิดเฉพาะจุดนั้น) เช่น {"มีถังดับเพลิงในตู้":"ไม่มี"} · ว่าง/ไม่มี = ใช้ตามชนิด (คืน null) */
+function parseAttrs_(v) {
+  var o = v;
+  if (typeof v === 'string') { if (!v) return null; try { o = JSON.parse(v); } catch (e) { return null; } }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  var out = {}, n = 0;
+  Object.keys(o).forEach(function (k) {
+    var key = str_(k, 40).trim(); if (!key || n >= 30) return;
+    out[key] = str_(o[k], 120); n++;
+  });
+  return n ? out : null;
+}
 function color_(v) { return /^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : ''; }
 function bool_(v) { return v === true || String(v).toUpperCase() === 'TRUE' || v === 1 || v === '1'; }
 function str_(v, max) { return String(v === undefined || v === null ? '' : v).substring(0, max || 300); }
@@ -402,6 +414,7 @@ function getMarkers_() {
       serial: str_(m.serial, 80), expire: str_(m.expire, 20), note: str_(m.note, 500),
       hideLabel: hl_(m.hideLabel), frame: hl_(m.frame), color: color_(m.color), labelColor: color_(m.labelColor),
       contents: m.contents === '' || m.contents === undefined ? null : parseContents_(m.contents),
+      attrs: parseAttrs_(m.attrs),
       updatedAt: m.updatedAt
     };
   });
@@ -461,7 +474,7 @@ function scopedMarkers_(onlyFloorId) {
     return floorAllowed_(m.floorId) && typeOk[m.typeId] === true;
   }).map(function (m) {
     if (perms && !perms.notes) { m.note = ''; m.serial = ''; m.expire = ''; m.status = 'installed'; }
-    if (perms && !perms.details) { m.contents = null; }
+    if (perms && !perms.details) { m.contents = null; m.attrs = null; }
     return m;
   });
 }
@@ -547,6 +560,7 @@ function normMarker_(m, floorMap, typeMap, catMap, user, existing) {
     serial: str_(m.serial, 80), expire: str_(m.expire, 20), note: str_(m.note, 500),
     hideLabel: hl_(m.hideLabel), frame: hl_(m.frame), color: color_(m.color), labelColor: color_(m.labelColor),
     contents: (m.contents === null || m.contents === undefined || m.contents === '') ? '' : JSON.stringify(parseContents_(m.contents)),
+    attrs: (function () { var a = parseAttrs_(m.attrs); return a ? JSON.stringify(a) : ''; })(),
     createdAt: existing ? existing.createdAt : ts, createdBy: existing ? existing.createdBy : (user.email || user.role),
     updatedAt: ts, updatedBy: user.email || user.role
   };
