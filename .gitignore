@@ -7,3 +7,7 @@ node_modules/
 tests/.fixtures/
 tests/dev.log
 tests/__pycache__/
+tests/*.png
+tests/*.jpg
+tests/*.csv
+tests/dbg*
