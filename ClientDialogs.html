@@ -75,10 +75,16 @@ FP.choiceDialog = function (msg, choices) {
 
 /* -------------------------------------------------------------- helpers */
 var scriptCache = {};
-function loadScript(url) {
+/** โหลดสคริปต์ภายนอก – ต้องมี integrity (SRI) เสมอ: ถ้า CDN ถูกแก้ไฟล์ เบราว์เซอร์จะไม่รันสคริปต์นั้น */
+var SRI = {
+  pdfjs: 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e',
+  pdfjsWorker: 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2',
+  jspdf: 'sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk'
+};
+function loadScript(url, integrity) {
   if (scriptCache[url]) return scriptCache[url];
   scriptCache[url] = new Promise(function (res, rej) {
-    var s = document.createElement('script'); s.src = url; s.onload = res; s.onerror = function () { delete scriptCache[url]; rej(new Error('โหลดไลบรารีไม่สำเร็จ: ' + url)); };
+    var s = document.createElement('script'); s.src = url; s.crossOrigin = 'anonymous'; if (integrity) s.integrity = integrity; s.onload = res; s.onerror = function () { delete scriptCache[url]; rej(new Error('โหลดไลบรารีไม่สำเร็จ: ' + url)); };
     document.head.appendChild(s);
   });
   return scriptCache[url];
@@ -87,18 +93,17 @@ var PDFJS_VER = '3.11.174';
 function loadPdfJs() {
   if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions.workerSrc) return Promise.resolve(window.pdfjsLib);
   var base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/';
-  return loadScript(base + 'pdf.min.js').then(function () {
+  return loadScript(base + 'pdf.min.js', SRI.pdfjs).then(function () {
     var wurl = base + 'pdf.worker.min.js';
-    // ดาวน์โหลดสคริปต์ worker มาสร้างเป็น Blob (Worker ต้อง same-origin) – ถ้าไม่ได้ให้ใช้ importScripts แทน
-    return fetch(wurl).then(function (r) { if (!r.ok) throw new Error('worker ' + r.status); return r.text(); })
+    // ดาวน์โหลดสคริปต์ worker มาตรวจ SRI แล้วสร้างเป็น Blob (Worker ต้อง same-origin) – ไม่มีทางสำรองที่ข้ามการตรวจ
+    return fetch(wurl, { integrity: SRI.pdfjsWorker, mode: 'cors' }).then(function (r) { if (!r.ok) throw new Error('worker ' + r.status); return r.text(); })
       .then(function (txt) { return URL.createObjectURL(new Blob([txt], { type: 'application/javascript' })); })
-      .catch(function () { return URL.createObjectURL(new Blob(['importScripts("' + wurl + '");'], { type: 'application/javascript' })); })
       .then(function (src) { window.pdfjsLib.GlobalWorkerOptions.workerSrc = src; return window.pdfjsLib; });
   });
 }
 function loadJsPdf() {
   if (window.jspdf) return Promise.resolve(window.jspdf);
-  return loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js').then(function () { return window.jspdf; });
+  return loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', SRI.jspdf).then(function () { return window.jspdf; });
 }
 function readFileBuf(file) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = function () { rej(new Error('อ่านไฟล์ไม่สำเร็จ')); }; r.readAsArrayBuffer(file); }); }
 function readFileUrl(file) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = function () { rej(new Error('อ่านไฟล์ไม่สำเร็จ')); }; r.readAsDataURL(file); }); }

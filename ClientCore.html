@@ -117,7 +117,7 @@ var S = {
   opts: { labelMode: 'code', labelScale: 1, plate: true, coverage: false, grid: false, gridStep: 50, gridSnap: true, gridLines: true, gridMajor: 5, gridColor: '#2563eb', gridAlpha: 0.18 },
   focusType: '', viewAs: (window.FPStore && window.FPStore.get('fp_viewas') === 'view') ? 'view' : 'edit',
   undo: [], redo: [], clip: [], dirty: { ups: new Set(), dels: new Set() }, saving: false,
-  saveState: 'ok', lastEdit: 0, hover: null, pts: [], webAppUrl: ''
+  saveState: 'ok', lastEdit: 0, hover: null, pts: [], webAppUrl: '', mver: '', recreated: new Set(), needRefresh: false, needReload: false
 };
 FP.S = S; FP.STATUS = STATUS;
 
@@ -206,7 +206,7 @@ try {
     });
   }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
 } catch (e) { }
-var QUIET_API = { api_getMarkers: 1, api_saveMarkers: 1, api_setPref: 1 };
+var QUIET_API = { api_getMarkers: 1, api_pollMarkers: 1, api_saveMarkers: 1, api_setPref: 1 };
 
 function callApi(silent, fn, args) {
   var end = netStart(!!QUIET_API[fn], QUIET_API[fn] ? null : clickBtn);
@@ -960,7 +960,8 @@ var flushTimer = null;
 function schedFlush(ms) { clearTimeout(flushTimer); flushTimer = setTimeout(flush, ms == null ? 1200 : ms); }
 
 function serverMarker(m) {
-  return { id: m.id, floorId: m.floorId, typeId: m.typeId, x: m.x, y: m.y, size: m.size || 0, angle: m.angle || 0, code: m.code || '', label: m.label || '', status: m.status || 'installed', serial: m.serial || '', expire: m.expire || '', note: m.note || '', hideLabel: m.hideLabel || '', frame: m.frame || '', color: m.color || '', labelColor: m.labelColor || '', contents: m.contents || null };
+  return { id: m.id, floorId: m.floorId, typeId: m.typeId, x: m.x, y: m.y, size: m.size || 0, angle: m.angle || 0, code: m.code || '', label: m.label || '', status: m.status || 'installed', serial: m.serial || '', expire: m.expire || '', note: m.note || '', hideLabel: m.hideLabel || '', frame: m.frame || '', color: m.color || '', labelColor: m.labelColor || '', contents: m.contents || null,
+    baseAt: S.recreated.has(m.id) ? '' : (m.updatedAt || '') };   // เวลาแก้ล่าสุดที่เรารู้ – ให้เซิร์ฟเวอร์ตรวจว่ามีใครแก้/ลบไปก่อนหรือไม่ (จุดที่เพิ่งสร้าง/กู้คืน = ว่าง)
 }
 
 function flush() {
@@ -972,9 +973,16 @@ function flush() {
   S.dirty.dels.forEach(function (id) { dels.push(id); });
   var upIds = ups.map(function (m) { return m.id; });
   S.dirty.ups.clear(); S.dirty.dels.clear();
-  return api('api_saveMarkers', S.cur, ups, dels).then(function () {
+  return api('api_saveMarkers', S.cur, ups, dels).then(function (r) {
     S.saving = false; S.saveErr = '';
-    if (S.dirty.ups.size || S.dirty.dels.size) { setSave('dirty'); schedFlush(300); } else setSave('ok');
+    r = r || {};
+    var st = r.stamps || {};
+    Object.keys(st).forEach(function (id) { var m = S.byId.get(id); if (m) m.updatedAt = st[id]; S.recreated.delete(id); });   // เวลาแก้ล่าสุดใหม่ = ฐานของการบันทึกรอบถัดไป
+    var nBad = (r.conflicts || []).length, nSkip = (r.skipped || []).length;
+    if (nBad) { S.needRefresh = true; toast('มีผู้อื่นแก้/ลบ ' + nBad + ' จุดไปก่อนคุณ – การแก้ไขของคุณในจุดนั้นไม่ถูกบันทึก กำลังโหลดข้อมูลล่าสุด', 'err'); }
+    if (nSkip) { S.needReload = true; toast(nSkip + ' จุดบันทึกไม่ได้ (ชนิดหรือชั้นถูกลบไปแล้ว) กำลังโหลดข้อมูลล่าสุด', 'err'); }
+    if (S.dirty.ups.size || S.dirty.dels.size) { setSave('dirty'); schedFlush(300); } else setSave(nBad || nSkip ? 'err' : 'ok');
+    maybeRefresh();
   }).catch(function (e) {
     S.saving = false; S.saveErr = e.message;
     upIds.forEach(function (id) { if (S.byId.has(id)) S.dirty.ups.add(id); });
@@ -983,6 +991,18 @@ function flush() {
     toast('บันทึกไม่สำเร็จ: ' + e.message, 'err');
     schedFlush(7000);
   });
+}
+/** หลังเซิร์ฟเวอร์ปฏิเสธบางจุด: โหลดข้อมูลล่าสุดมาแทน (ทำเมื่อไม่มีงานค้างเท่านั้น ไม่ให้ทับสิ่งที่ผู้ใช้เพิ่งแก้) */
+function maybeRefresh() {
+  if (hasPending() || (!S.needRefresh && !S.needReload)) return;
+  var all = S.needReload; S.needRefresh = false; S.needReload = false;
+  if (all) {
+    api('api_bootstrap').then(function (d) {
+      if (hasPending()) { S.needReload = true; return; }
+      applyBootstrap(d); S.recreated.clear(); S.sel.forEach(function (id) { if (!S.byId.has(id)) S.sel.delete(id); });
+      emit('structure'); emit('markers'); emit('selection'); paintSoon(); setSave('ok');
+    }).catch(function () { });
+  } else pollOnce('safe').then(function (ok) { if (!ok && hasPending()) S.needRefresh = true; else setSave('ok'); });
 }
 function hasPending() { return S.dirty.ups.size > 0 || S.dirty.dels.size > 0 || S.saving; }
 window.addEventListener('beforeunload', function (e) { if (hasPending()) { e.preventDefault(); e.returnValue = ''; } });
@@ -995,8 +1015,8 @@ function setState(c, which) {
   var st = c[which];
   var i = S.markers.findIndex(function (m) { return m.id === c.id; });
   if (st == null) { if (i >= 0) S.markers.splice(i, 1); S.byId.delete(c.id); S.sel.delete(c.id); }
-  else if (i >= 0) { S.markers[i] = clone(st); S.byId.set(c.id, S.markers[i]); }
-  else { var cp = clone(st); S.markers.push(cp); S.byId.set(c.id, cp); }
+  else if (i >= 0) { var keepAt = S.markers[i].updatedAt; S.markers[i] = clone(st); S.markers[i].updatedAt = keepAt; S.byId.set(c.id, S.markers[i]); }   // เวลาแก้ล่าสุดตามเซิร์ฟเวอร์ ไม่ถอยตามประวัติ undo
+  else { var cp = clone(st); S.markers.push(cp); S.byId.set(c.id, cp); S.recreated.add(c.id); }   // ย้อนการลบ: ถือเป็นจุดสร้างใหม่
   markDirty(c.id);
 }
 function afterChange() {
@@ -1492,6 +1512,7 @@ function updateHud() {
     measure: 'วัดระยะ: แตะ 2 จุด', calibrate: 'ตั้งสเกล: แตะ 2 จุดที่รู้ระยะจริง', level: 'ปรับแนว: แตะ 2 จุดตามแนวผนัง'
   };
   var tip = tips[S.tool] || '';
+  if (!S.phone && S.tool === 'select' && !S.sel.size) tip = '';   // แผงขวา (ยังไม่ได้เลือกจุด) บอกวิธีใช้เรื่องเดียวกันอยู่แล้ว – ไม่แสดงซ้ำบนแปลน
   if (S.tool === 'place' && S.placeType) { var t = typeById(S.placeType); tip = S.phone ? 'วาง: ' + (t ? t.name : '') + ' – แตะบนแปลน' : 'วาง: ' + (t ? t.name : '') + ' – คลิกบนแปลน • Esc เพื่อออก'; }
   var hk = tip + '|' + (F ? F.id : '') + '|' + S.sel.size + '|' + (S.phone ? 'p' : '') + (S.bandMode ? 'b' : '') + '|' + (S.focusType || '') + '|' + (document.body.classList.contains('ui-no-hints') ? 'h' : '');
   if (!hud.dataset.tip || hud.dataset.tip !== hk) {
@@ -1505,14 +1526,20 @@ function updateHud() {
 
 /* ------------------------------------------------------------ polling */
 function sig(arr) { return arr.map(function (m) { return m.id + '@' + m.updatedAt + ':' + m.x + ',' + m.y; }).join('|'); }
+var pollN = 0;
 function pollOnce(force) {
   if (!force && (document.hidden || hasPending() || drag || Date.now() - S.lastEdit < 5000)) return Promise.resolve(false);
-  return api('api_getMarkers').then(function (list) {
-    if (!force && (hasPending() || drag)) return false;
+  // ถามเลขเวอร์ชันก่อน – ถ้าไม่เปลี่ยน เซิร์ฟเวอร์ไม่ต้องส่งจุดทั้งหมด · ทุกรอบที่ 5 โหลดเต็มเสมอ (กรณีมีคนแก้ชีตตรงๆ ซึ่งไม่เปลี่ยนเลขเวอร์ชัน)
+  var full = !!force || !S.mver || (++pollN % 5 === 0);
+  return api('api_pollMarkers', full ? '' : S.mver).then(function (r) {
+    if ((!force || force === 'safe') && (hasPending() || drag)) return false;   // 'safe' = โหลดใหม่แต่ไม่ทับงานค้างที่ผู้ใช้เพิ่งแก้ระหว่างรอ
+    if (!r || r.same) return false;
+    S.mver = r.ver || S.mver;
+    var list = r.list || [];
     var local = S.markers.map(function (m) { return m.id + '@' + m.updatedAt + ':' + m.x + ',' + m.y; }).join('|');
     // เปรียบเทียบเฉพาะ id+พิกัด+เวลาที่ server ให้ (ของเรามีเวลาเดิมจนกว่าจะ refresh)
     if (sig(list) === local && !force) return false;
-    S.markers = list; reindex();
+    S.markers = list; S.recreated.clear(); reindex();
     S.sel.forEach(function (id) { if (!S.byId.has(id)) S.sel.delete(id); });
     emit('markers'); emit('selection'); paintSoon();
     return true;
@@ -1583,7 +1610,7 @@ FP.applyFooter = function () {
 function applyBootstrap(d) {
   S.user = d.user;
   // เครื่องนี้ยังไม่เคยเลือกธีม (เครื่องใหม่/ล้างข้อมูล) → ใช้ค่าที่บัญชีนี้เลือกไว้ล่าสุด
-  try { if (d.prefs && (d.prefs.theme === 'light' || d.prefs.theme === 'dark') && !(window.FPStore && window.FPStore.get('fp_theme'))) setTheme(d.prefs.theme, true); } catch (e) { } S.cfg = d.cfg || {}; S.floors = d.floors; S.cats = d.cats; S.types = d.types; S.markers = d.markers; S.webAppUrl = d.webAppUrl || '';
+  try { if (d.prefs && (d.prefs.theme === 'light' || d.prefs.theme === 'dark') && !(window.FPStore && window.FPStore.get('fp_theme'))) setTheme(d.prefs.theme, true); } catch (e) { } S.cfg = d.cfg || {}; S.floors = d.floors; S.cats = d.cats; S.types = d.types; S.markers = d.markers; S.mver = d.mver || ''; S.webAppUrl = d.webAppUrl || '';
   applyRoleClasses();
   reindex();
   (window.BUILTIN_ICONS || []).forEach(function (ic) { registerIcon(ic, true); });

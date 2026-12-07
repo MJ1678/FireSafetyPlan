@@ -87,7 +87,11 @@ function include(filename) {
 /* =====================================================================
  *  Low-level helpers
  * ===================================================================*/
+/** เปิดสเปรดชีตครั้งเดียวต่อการรันหนึ่งครั้ง (openById ช้า) – setupAll ล้างค่านี้ด้วย resetSheetCache_() */
+var SS_ = null, SH_ = {};
+function resetSheetCache_() { SS_ = null; SH_ = {}; MIGRATED_ = {}; }
 function ss_() {
+  if (SS_) return SS_;
   var id = PropertiesService.getScriptProperties().getProperty('SS_ID');
   var ss = null;
   if (id) {
@@ -97,14 +101,17 @@ function ss_() {
     try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (err2) { ss = null; }
   }
   if (!ss) throw new Error('ยังไม่ได้ตั้งค่า: กรุณารัน setupAll() ใน Setup.gs ก่อน');
+  SS_ = ss;
   return ss;
 }
 
 var MIGRATED_ = {};
 function sh_(name) {
+  if (SH_[name]) return SH_[name];
   var s = ss_().getSheetByName(name);
   if (!s) throw new Error('ไม่พบชีต "' + name + '" – กรุณารัน setupAll() ใน Setup.gs');
   if (!MIGRATED_[name]) { migrateSheet_(s, name); MIGRATED_[name] = true; }
+  SH_[name] = s;
   return s;
 }
 
@@ -120,6 +127,12 @@ function migrateSheet_(sh, name) {
 }
 
 function now_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss"); }
+/** บวก 1 วินาทีให้เวลารูปแบบ yyyy-MM-ddTHH:mm:ss (คำนวณบนค่านาฬิกาตรงๆ ไม่ผ่านเขตเวลา) */
+function tsPlus1_(t) {
+  var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)$/.exec(String(t));
+  if (!m) return String(t);
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + 1000).toISOString().substring(0, 19);
+}
 function uid_() { return Utilities.getUuid().replace(/-/g, '').substring(0, 10); }
 
 function ensureRows_(sh, lastRowNeeded) {
@@ -276,11 +289,23 @@ function api_setPref_(key, value) {
   finally { lock.releaseLock(); }
 }
 
+var LOG_MAX_ = 5000;   // เก็บประวัติล่าสุดไม่เกินจำนวนนี้ (ชีต Log ไม่โตไม่สิ้นสุด)
 function log_(user, action, floorId, detail) {
   try {
     appendRows_(SHEET.LOG, [{ time: now_(), user: (user && (user.email || user.role)) || '', action: action, floorId: floorId || '', detail: str_(detail, 500) }]);
+    // ตัดแถวเก่าเป็นครั้งคราว และเฉพาะตอนที่รันนี้ถือล็อกอยู่ (กันชนกับการเขียนของคนอื่น)
+    if (Math.random() < 0.02 && LockService.getScriptLock().hasLock()) pruneLog_();
   } catch (e) { }
 }
+function pruneLog_() {
+  var sh = sh_(SHEET.LOG), last = sh.getLastRow();
+  var drop = (last - 1) - LOG_MAX_;
+  if (drop > 500) sh.deleteRows(2, drop);
+}
+
+/** เลขเวอร์ชันของข้อมูลจุดติดตั้ง – เปลี่ยนทุกครั้งที่มีการแก้ (หน้าเว็บใช้ถามว่ามีของใหม่ไหมก่อนโหลดทั้งหมด) */
+function markersVer_() { return PropertiesService.getScriptProperties().getProperty('MK_VER') || '0'; }
+function bumpMarkersVer_() { try { PropertiesService.getScriptProperties().setProperty('MK_VER', Date.now() + '.' + uid_().substring(0, 4)); } catch (e) { } }
 
 /* =====================================================================
  *  Drive helpers
@@ -314,6 +339,8 @@ function extForMime_(mime) {
 function saveImage_(kind, baseName, dataUrl) {
   var p = parseDataUrl_(dataUrl);
   if (!p.b64 || p.b64.length < 100) throw new Error('ข้อมูลรูปภาพว่างหรือไม่ถูกต้อง');
+  var okMime = kind === 'icons' ? /^image\/(png|jpe?g|webp|svg\+xml)$/ : /^image\/(png|jpe?g|webp)$/;
+  if (!okMime.test(p.mime)) throw new Error('รองรับเฉพาะไฟล์ภาพ ' + (kind === 'icons' ? 'PNG, JPG, WebP หรือ SVG' : 'PNG, JPG หรือ WebP'));
   if (p.b64.length > 14 * 1024 * 1024) throw new Error('ไฟล์ภาพใหญ่เกินไป (>10MB) กรุณาลดความละเอียด');
   var safe = String(baseName).replace(/[\\\/:*?"<>|]/g, '_').substring(0, 80);
   var blob = Utilities.newBlob(Utilities.base64Decode(p.b64), p.mime, safe + '.' + extForMime_(p.mime));
@@ -380,8 +407,9 @@ function getMarkers_() {
   });
 }
 
-function getCustomIcons_() {
-  return readTable_(SHEET.ICONS).map(function (ic) {
+/** onlyIds: ถ้าส่งมา อ่านไฟล์จาก Drive เฉพาะไอคอนที่อยู่ในรายการ (อ่านทุกไฟล์ช้า) */
+function getCustomIcons_(onlyIds) {
+  return readTable_(SHEET.ICONS).filter(function (ic) { return !onlyIds || onlyIds[ic.id]; }).map(function (ic) {
     var url = '';
     try { url = fileToDataUrl_(ic.fileId); } catch (e) { url = ''; }
     return { id: ic.id, name: ic.name, dataUrl: url };
@@ -448,10 +476,11 @@ function publicConfig_(cfg) {
 
 function api_bootstrap_() {
   var c = ctx_();
+  var mver = markersVer_();   // อ่านก่อนอ่านจุด: ถ้ามีคนบันทึกระหว่างนี้ รอบโพลถัดไปจะเห็นว่าเลขเปลี่ยนแล้วโหลดใหม่
   var types = scopedTypes_();
   var used = {};
   types.forEach(function (t) { used[t.iconId] = true; });
-  var icons = getCustomIcons_().filter(function (ic) { return !c.scope || used[ic.id]; });
+  var icons = getCustomIcons_(c.scope ? used : null);
   if (c.share) { try { touchShare_(c.shareId); } catch (e) { } }
   return {
     version: APP_VERSION,
@@ -463,12 +492,20 @@ function api_bootstrap_() {
     types: types,
     icons: icons,
     markers: scopedMarkers_(),
+    mver: mver,
     webAppUrl: (c.role === 'admin') ? (function () { try { return ScriptApp.getService().getUrl(); } catch (e) { return ''; } })() : ''
   };
 }
 
 function api_getMarkers_() {
   return scopedMarkers_();
+}
+
+/** โพลแบบประหยัด: ถ้าเลขเวอร์ชันที่หน้าเว็บมีตรงกับปัจจุบัน ไม่ต้องส่งจุดทั้งหมด (ส่ง sinceVer ว่าง = ขอทั้งหมด) */
+function api_pollMarkers_(sinceVer) {
+  var ver = markersVer_();
+  if (sinceVer && String(sinceVer) === ver) return { ver: ver, same: true };
+  return { ver: ver, list: scopedMarkers_() };
 }
 
 function api_getFloorMarkers_(floorId) {
@@ -550,15 +587,30 @@ function api_saveMarkers_(floorId, upserts, deletes) {
 
     var newRows = [];
     var changedRows = {};   // arrayIndex -> row
+    var skipped = [], conflicts = [], stamps = {}, seen = {};
+    var atCol = H.indexOf('updatedAt');
     upserts.forEach(function (m) {
-      if (delSet[String(m.id)]) return;
-      var i = index[String(m.id)];
+      var id = str_(m.id, 40);
+      if (!id) { skipped.push({ id: '', reason: 'ไม่มีรหัสจุด' }); return; }
+      if (delSet[id] || seen[id]) return;
+      seen[id] = true;
+      var i = index[id];
       var existing = null;
+      var base = str_(m.baseAt, 25);   // เวลาแก้ล่าสุดของจุดนี้ตามที่หน้าเว็บของผู้แก้เห็น (ว่าง = จุดใหม่ที่เพิ่งสร้าง)
       if (i !== undefined) {
+        var curAt = String(normCell_(all[i][atCol], 'updatedAt') || '');
+        if (base && curAt && base !== curAt) { conflicts.push(id); return; }   // มีคนอื่นแก้ไปก่อน → ไม่เขียนทับ
         existing = { createdAt: all[i][H.indexOf('createdAt')], createdBy: all[i][H.indexOf('createdBy')] };
+      } else if (base) { conflicts.push(id); return; }   // จุดนี้ถูกคนอื่นลบไปแล้ว → ไม่ให้กลับมา
+      var nm;
+      try { nm = normMarker_(m, floorMap, typeMap, catMap, user, existing); }
+      catch (e) { skipped.push({ id: id, reason: String(e.message || e) }); return; }   // จุดเดียวเสียต้องไม่ทำให้ทั้งชุดบันทึกไม่ได้
+      if (i !== undefined) {   // เวลาแก้ไขต้องเดินหน้าเสมอ (ความละเอียดระดับวินาที: ถ้าแก้ซ้อนในวินาทีเดียวกัน ให้ขยับไป +1 วินาที) ไม่งั้นตรวจชนกันไม่เจอ
+        var prevAt = String(normCell_(all[i][atCol], 'updatedAt') || '');
+        if (prevAt && nm.updatedAt <= prevAt) nm.updatedAt = tsPlus1_(prevAt);
       }
-      var nm = normMarker_(m, floorMap, typeMap, catMap, user, existing);
       var row = rowFromObj_(SHEET.MARKERS, nm);
+      stamps[id] = nm.updatedAt;
       if (i !== undefined) { all[i] = row; changedRows[i] = row; } else { newRows.push(row); }
     });
 
@@ -586,19 +638,21 @@ function api_saveMarkers_(floorId, upserts, deletes) {
         sh.getRange(2, 1, keep.length, H.length).setValues(keep);
       }
     }
-    log_(user, 'markers', floorId, '+' + newRows.length + ' ~' + Object.keys(changedRows).length + ' -' + delIdx.length);
-    return { ok: true, updatedAt: now_(), added: newRows.length, changed: Object.keys(changedRows).length, deleted: delIdx.length };
+    if (newRows.length || work) bumpMarkersVer_();
+    log_(user, 'markers', floorId, '+' + newRows.length + ' ~' + Object.keys(changedRows).length + ' -' + delIdx.length + (conflicts.length ? ' !' + conflicts.length : '') + (skipped.length ? ' ?' + skipped.length : ''));
+    return { ok: true, updatedAt: now_(), added: newRows.length, changed: Object.keys(changedRows).length, deleted: delIdx.length, skipped: skipped, conflicts: conflicts, stamps: stamps };
   } finally { lock.releaseLock(); }
 }
 
 /* ---------- Floors ---------- */
 function api_addFloor_(p) {
   var user = requireRole_('editor'); requireUnscoped_();
-  var lock = lock_();
+  var id = 'f_' + uid_();
+  var name = str_(p.name, 80) || id;
+  var fileId = saveImage_('plans', name + '_' + id, p.image);   // อัปโหลดไฟล์ใหญ่ก่อนล็อก ไม่ขวางผู้แก้ไขคนอื่น
+  var lock = null;
   try {
-    var id = 'f_' + uid_();
-    var name = str_(p.name, 80) || id;
-    var fileId = saveImage_('plans', name + '_' + id, p.image);
+    lock = lock_();
     var floors = getFloors_();
     var order = floors.length ? Math.max.apply(null, floors.map(function (f) { return f.order; })) + 1 : 1;
     var f = {
@@ -610,7 +664,8 @@ function api_addFloor_(p) {
     appendRows_(SHEET.REVS, [{ id: 'r_' + uid_(), floorId: id, fileId: fileId, width: f.width, height: f.height, note: 'แปลนแรก', uploadedAt: now_(), uploadedBy: user.email || user.role }]);
     log_(user, 'addFloor', id, name);
     return getFloors_().filter(function (x) { return x.id === id; })[0];
-  } finally { lock.releaseLock(); }
+  } catch (e) { trashFile_(fileId); throw e; }
+  finally { if (lock) lock.releaseLock(); }
 }
 
 function api_updateFloor_(id, patch) {
@@ -651,7 +706,7 @@ function renameInMarkers_(keyCol, keyVal, nameCol, newName) {
   var data = sh.getRange(2, 1, last - 1, H.length).getValues();
   var changed = false;
   data.forEach(function (r) { if (String(r[kc]) === String(keyVal) && r[nc] !== newName) { r[nc] = newName; changed = true; } });
-  if (changed) sh.getRange(2, 1, last - 1, H.length).setValues(data);
+  if (changed) { sh.getRange(2, 1, last - 1, H.length).setValues(data); bumpMarkersVer_(); }
 }
 
 function api_reorderFloors_(ids) {
@@ -680,6 +735,8 @@ function api_deleteFloor_(id) {
     revs.filter(function (r) { return r.floorId === id; }).forEach(function (r) { trashFile_(r.fileId); });
     rewriteTable_(SHEET.REVS, revs.filter(function (r) { return r.floorId !== id; }));
     rewriteTable_(SHEET.FLOORS, floors.filter(function (x) { return x.id !== id; }));
+    dropFromScopes_('floors', id);   // ลิงก์ผู้ชม/บัญชีที่จำกัดชั้นนี้: เอาออก และปิดทิ้งถ้าขอบเขตว่าง (ไม่ให้สิทธิ์ขยายเป็นทุกชั้น)
+    bumpMarkersVer_();
     log_(user, 'deleteFloor', id, f.name);
     return { ok: true };
   } finally { lock.releaseLock(); }
@@ -688,19 +745,23 @@ function api_deleteFloor_(id) {
 /** เปลี่ยนไฟล์แปลน (แปลนอัปเดต) – จุดติดตั้งยังอยู่ตามพิกัดสัดส่วนเดิม */
 function api_replacePlan_(floorId, p) {
   var user = requireRole_('editor'); requireFloor_(floorId);
-  var lock = lock_();
+  var f0 = readTable_(SHEET.FLOORS).filter(function (x) { return x.id === floorId; })[0];
+  if (!f0) throw new Error('ไม่พบชั้น');
+  var fileId = saveImage_('plans', f0.name + '_' + uid_(), p.image);   // อัปโหลดก่อนล็อก
+  var lock = null;
   try {
+    lock = lock_();
     var floors = readTable_(SHEET.FLOORS);
     var f = floors.filter(function (x) { return x.id === floorId; })[0];
     if (!f) throw new Error('ไม่พบชั้น');
-    var fileId = saveImage_('plans', f.name + '_' + uid_(), p.image);
     f.fileId = fileId; f.width = num_(p.width); f.height = num_(p.height);
     f.updatedAt = now_(); f.updatedBy = user.email || user.role;
     upsertRow_(SHEET.FLOORS, f);
     appendRows_(SHEET.REVS, [{ id: 'r_' + uid_(), floorId: floorId, fileId: fileId, width: f.width, height: f.height, note: str_(p.note, 200) || 'อัปเดตแปลน', uploadedAt: now_(), uploadedBy: user.email || user.role }]);
     log_(user, 'replacePlan', floorId, p.note || '');
     return getFloors_().filter(function (x) { return x.id === floorId; })[0];
-  } finally { lock.releaseLock(); }
+  } catch (e) { trashFile_(fileId); throw e; }
+  finally { if (lock) lock.releaseLock(); }
 }
 
 function api_listRevisions_(floorId) {
@@ -742,6 +803,7 @@ function api_saveCategory_(c) {
     };
     upsertRow_(SHEET.CATS, row);
     if (old && old.name !== row.name) { /* หมวดไม่มี denorm ชื่อ */ }
+    bumpMarkersVer_();
     log_(user, 'saveCategory', '', id);
     return getCats_();
   } finally { lock.releaseLock(); }
@@ -753,6 +815,8 @@ function api_deleteCategory_(id) {
   try {
     if (getTypes_().some(function (t) { return t.category === id; })) throw new Error('ยังมีชนิดอุปกรณ์ในหมวดนี้ – ลบหรือย้ายชนิดก่อน');
     rewriteTable_(SHEET.CATS, readTable_(SHEET.CATS).filter(function (c) { return c.id !== id; }));
+    dropFromScopes_('cats', id);
+    bumpMarkersVer_();
     log_(user, 'deleteCategory', '', id);
     return getCats_();
   } finally { lock.releaseLock(); }
@@ -779,6 +843,7 @@ function api_saveType_(t) {
     upsertRow_(SHEET.TYPES, row);
     if (old && old.name !== row.name) renameInMarkers_('typeId', id, 'typeName', row.name);
     if (old && old.category !== row.category) renameInMarkers_('typeId', id, 'category', row.category);
+    bumpMarkersVer_();
     log_(user, 'saveType', '', id + ' ' + row.name);
     return getTypes_();
   } finally { lock.releaseLock(); }
@@ -798,6 +863,8 @@ function api_deleteType_(id, replaceWithId) {
       rewriteTable_(SHEET.MARKERS, markers);
     }
     rewriteTable_(SHEET.TYPES, readTable_(SHEET.TYPES).filter(function (x) { return x.id !== id; }));
+    dropFromScopes_('types', id);
+    bumpMarkersVer_();
     log_(user, 'deleteType', '', id);
     return getTypes_();
   } finally { lock.releaseLock(); }
@@ -937,6 +1004,8 @@ function api_refreshSummary_() {
 function api_saveExport_(name, dataUrl) {
   requireRole_('editor'); requireUnscoped_();
   var p = parseDataUrl_(dataUrl);
+  if (!/^(image\/(png|jpeg|webp)|application\/pdf|text\/csv)$/.test(p.mime)) throw new Error('ชนิดไฟล์ส่งออกไม่รองรับ');
+  if (!p.b64 || p.b64.length > 40 * 1024 * 1024) throw new Error('ไฟล์ส่งออกว่างหรือใหญ่เกินไป');
   var safe = String(name).replace(/[\\\/:*?"<>|]/g, '_').substring(0, 100);
   var blob = Utilities.newBlob(Utilities.base64Decode(p.b64), p.mime, safe);
   var file = folder_('exports').createFile(blob);

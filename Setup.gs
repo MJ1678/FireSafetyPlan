@@ -32,8 +32,10 @@ function ui_(msg, title) {
 /* ---------- Setup หลัก ---------- */
 function setupAll() {
   ownerOnly_();
+  resetSheetCache_();
   var ss = getOrCreateSpreadsheet_();
   PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
+  resetSheetCache_();
 
   migrateLegacyUsers_(ss);
   Object.keys(HEADERS).forEach(function (name) { ensureSheet_(ss, name); });

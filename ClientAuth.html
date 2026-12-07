@@ -64,6 +64,10 @@ function loadLoginBg() {
   try {
     google.script.run.withSuccessHandler(function (r) {
       if (!loginEl) return;
+      if (r && r.same && cached && cached.dataUrl) {   // ภาพเดิมที่เครื่องนี้เก็บไว้ยังเป็นภาพปัจจุบัน – ไม่ต้องโหลดซ้ำ (อัปเดตแค่ความเข้มถ้าเปลี่ยน)
+        if (cached.dim !== r.dim) { cached.dim = r.dim; paintLoginBg(cached); try { localStorage.setItem(LOGIN_BG_KEY, JSON.stringify(cached)); } catch (e) { } }
+        return;
+      }
       if (r && r.dataUrl) {
         if (!cached || cached.v !== r.v || cached.dim !== r.dim) paintLoginBg(r);
         try { localStorage.setItem(LOGIN_BG_KEY, JSON.stringify(r)); } catch (e) { }
@@ -71,7 +75,7 @@ function loadLoginBg() {
         paintLoginBg(null);
         try { localStorage.removeItem(LOGIN_BG_KEY); } catch (e) { }
       }
-    }).withFailureHandler(function () { }).api_loginBg();
+    }).withFailureHandler(function () { }).api_loginBg(cached && cached.dataUrl ? cached.v : '');
   } catch (e) { }
 }
 
@@ -552,9 +556,16 @@ function shareEditor(s, done) {
     err.hidden = true;
     if (!name.value.trim()) { err.textContent = 'ตั้งชื่อลิงก์'; err.hidden = false; return false; }
     b.disabled = true;
-    api('api_saveShare', { id: s.id, name: name.value.trim(), floors: fl.get(), cats: ct.get(), types: ty.get(), details: cDet.checked, summary: cSum.checked, notes: cNotes.checked, exportImg: cExp.checked, expires: exp.value, note: note.value, active: s.id ? s.active : true })
-      .then(function () { toast(s.id ? 'บันทึกแล้ว' : 'สร้างลิงก์แล้ว – กด "คัดลอก" เพื่อส่งให้ผู้ชม', 'ok'); done(); mm.close(); })
-      .catch(function (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; });
+    function save() {
+      return api('api_saveShare', { id: s.id, name: name.value.trim(), floors: fl.get(), cats: ct.get(), types: ty.get(), details: cDet.checked, summary: cSum.checked, notes: cNotes.checked, exportImg: cExp.checked, expires: exp.value, note: note.value, active: s.id ? s.active : true })
+        .then(function () { toast(s.id ? 'บันทึกแล้ว' : 'สร้างลิงก์แล้ว – กด "คัดลอก" เพื่อส่งให้ผู้ชม', 'ok'); done(); mm.close(); })
+        .catch(function (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; });
+    }
+    // ไม่เลือกชั้นเลย = ผู้ชมเห็นทุกชั้น → ถามยืนยันก่อน (กันกดพลาดแล้วเปิดกว้างเกินที่ตั้งใจ)
+    if (!fl.get().length) {
+      FP.confirmDialog('ไม่ได้เลือกชั้นเลย – ผู้ชมจะเห็นทุกชั้น', { note: 'ต้องการให้เห็นทุกชั้นใช่หรือไม่ (ถ้าไม่ใช่ ให้กลับไปติ๊กเลือกชั้นที่ต้องการ)', okLabel: 'ใช่ ให้เห็นทุกชั้น' })
+        .then(function (ok) { if (ok) save(); else b.disabled = false; });
+    } else save();
     return false;
   } }] });
 }

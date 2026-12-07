@@ -177,12 +177,13 @@ function lockedMsg_(untilMs) {
 }
 
 /** ภาพพื้นหลังหน้าล็อกอิน – ฟังก์ชันสาธารณะ (ก่อนล็อกอิน) คืนได้เฉพาะภาพที่ผู้ดูแลตั้งไว้ ไม่รับพารามิเตอร์ */
-function api_loginBg() {
+function api_loginBg(knownV) {
   var cfg = getConfig_();
   var id = String(cfg.loginBgFileId || '');
   if (!id) return null;
   try {
     var dim = Math.max(0, Math.min(80, Math.round(num_(cfg.loginBgDim, 45))));
+    if (knownV && String(knownV) === id) return { v: id, dim: dim, same: true };   // เครื่องนี้มีภาพนี้อยู่แล้ว ไม่ต้องอ่านจาก Drive/ส่งซ้ำ
     return { v: id, dim: dim, dataUrl: fileToDataUrl_(id) };
   } catch (e) { return null; }
 }
@@ -209,6 +210,7 @@ function api_login(username, password, remember) {
     try {
       if (u) {
         var cur = readTable_(SHEET.USERS).filter(function (x) { return x.id === u.id; })[0];
+        if (cur && num_(cur.lockUntil) > Date.now()) throw new Error(lockedMsg_(num_(cur.lockUntil)));   // คำขอที่ส่งพร้อมกันและผ่านด่านแรกมา แต่บัญชีถูกล็อกไปแล้ว
         if (cur) {
           cur.fails = num_(cur.fails) + 1;
           if (cur.fails >= MAX_FAILS) { cur.lockUntil = Date.now() + LOCK_MIN * 60000; cur.fails = 0; }
@@ -225,6 +227,8 @@ function api_login(username, password, remember) {
   var lock2 = lock_();
   try {
     var cur2 = readTable_(SHEET.USERS).filter(function (x) { return x.id === u.id; })[0];
+    if (!cur2) throw new Error('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+    if (num_(cur2.lockUntil) > Date.now()) throw new Error(lockedMsg_(num_(cur2.lockUntil)));
     cur2.fails = 0; cur2.lockUntil = 0; cur2.lastLogin = now_();
     upsertRow_(SHEET.USERS, cur2);
     u = cur2;
@@ -259,6 +263,7 @@ function apiTable_() {
     api_bootstrap: [api_bootstrap_, 'viewer', true],
     api_getMarkers: [api_getMarkers_, 'viewer', true],
     api_getFloorMarkers: [api_getFloorMarkers_, 'viewer', true],
+    api_pollMarkers: [api_pollMarkers_, 'viewer', true],
     api_getPlanImage: [api_getPlanImage_, 'viewer', true],
     api_ping: [api_ping_, 'viewer', true],
     api_changePassword: [api_changePassword_, 'viewer', false],
@@ -311,16 +316,29 @@ function api_changePassword_(oldPw, newPw) {
   var c = ctx_();
   if (c.share) throw new Error('ใช้ไม่ได้');
   validPassword_(newPw);
+  oldPw = String(oldPw || ''); newPw = String(newPw);
+  var ck = 'pw_' + c.id;
+  if (num_(cacheGet_(ck)) >= MAX_FAILS) throw new Error('ใส่รหัสผ่านเดิมผิดหลายครั้ง – ลองใหม่อีกครั้งใน ' + LOCK_MIN + ' นาที');
+  // งานหนัก (คำนวณแฮช/หน่วงเวลา) ทำก่อนล็อก เพื่อไม่ขวางผู้ใช้คนอื่น
+  var u0 = readTable_(SHEET.USERS).filter(function (x) { return x.id === c.id; })[0];
+  if (!u0) throw new Error('ไม่พบบัญชี');
+  if (!safeEq_(hashPassword_(oldPw, String(u0.salt), num_(u0.iter, PBKDF_ITER)), String(u0.passHash))) {
+    cachePut_(ck, num_(cacheGet_(ck)) + 1, LOCK_MIN * 60);
+    Utilities.sleep(700);
+    throw new Error('รหัสผ่านเดิมไม่ถูกต้อง');
+  }
+  if (oldPw === newPw) throw new Error('รหัสผ่านใหม่ต้องไม่ซ้ำรหัสเดิม');
+  var salt = 's' + randHex_(16), hash = hashPassword_(newPw, salt, PBKDF_ITER);
   var lock = lock_();
   try {
     var u = readTable_(SHEET.USERS).filter(function (x) { return x.id === c.id; })[0];
     if (!u) throw new Error('ไม่พบบัญชี');
-    if (!safeEq_(hashPassword_(String(oldPw || ''), String(u.salt), num_(u.iter, PBKDF_ITER)), String(u.passHash))) { Utilities.sleep(700); throw new Error('รหัสผ่านเดิมไม่ถูกต้อง'); }
-    if (String(oldPw) === String(newPw)) throw new Error('รหัสผ่านใหม่ต้องไม่ซ้ำรหัสเดิม');
-    u.salt = 's' + randHex_(16); u.iter = PBKDF_ITER; u.passHash = hashPassword_(String(newPw), u.salt, u.iter);
+    if (String(u.passHash) !== String(u0.passHash)) throw new Error('รหัสผ่านถูกเปลี่ยนไปแล้วระหว่างทำรายการ – กรุณาลองใหม่');
+    u.salt = salt; u.iter = PBKDF_ITER; u.passHash = hash;
     u.mustChange = false; u.ver = num_(u.ver, 1) + 1; u.fails = 0; u.lockUntil = 0;
     upsertRow_(SHEET.USERS, u);
     log_(c, 'changePassword', '', '');
+    cacheDel_(ck);
     var secs = Math.max(1, num_(getConfig_().sessionHours, 12)) * 3600;
     return { token: makeToken_(u, Math.floor(Date.now() / 1000) + secs), ok: true };
   } finally { lock.releaseLock(); }
@@ -374,6 +392,7 @@ function api_saveUser_(u) {
     if (u.unlock) { cur.fails = 0; cur.lockUntil = 0; }
     if (bump) cur.ver = num_(cur.ver, 1) + 1;   // โทเค็นเดิมใช้ไม่ได้ทันที
     upsertRow_(SHEET.USERS, cur);
+    bumpMarkersVer_();
     log_(me, 'saveUser', '', cur.id + ' ' + cur.role + (u.password ? ' +pw' : ''));
     return listUsersPublic_();
   } finally { lock.releaseLock(); }
@@ -414,11 +433,53 @@ function authShare_(token) {
   };
 }
 
+/** นับการเข้าชม: เขียนเฉพาะ 2 ช่อง (views/lastViewed) ภายใต้ล็อก – ไม่เขียนทับทั้งแถวเหมือนเดิม จึงไม่ย้อนการแก้/ปิดลิงก์ของผู้ดูแล */
 function touchShare_(id) {
-  var r = getShares_().filter(function (x) { return x.id === id; })[0];
-  if (!r) return;
-  r.views = num_(r.views) + 1; r.lastViewed = now_();
-  upsertRow_(SHEET.SHARES, r);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return;   // ไม่ได้ล็อก = ข้ามการนับครั้งนี้ (ดีกว่าขวางผู้ใช้อื่น)
+  try {
+    var row = findRow_(SHEET.SHARES, id);
+    if (row < 0) return;
+    var H = HEADERS.ShareLinks, sh = sh_(SHEET.SHARES);
+    var vc = H.indexOf('views') + 1, lc = H.indexOf('lastViewed') + 1;
+    sh.getRange(row, vc).setValue(num_(sh.getRange(row, vc).getValue()) + 1);
+    sh.getRange(row, lc).setValue(now_());
+  } finally { lock.releaseLock(); }
+}
+
+/**
+ * เอารหัสที่ถูกลบ (ชั้น/หมวด/ชนิด) ออกจากขอบเขตของลิงก์ผู้ชม (และบัญชีผู้ใช้ที่จำกัดชั้น)
+ * ขอบเขตที่เคยมีค่าแล้วกลายเป็นว่าง = "เห็นทั้งหมด" → ปิดลิงก์/บัญชีนั้นแทน เพื่อไม่ให้สิทธิ์ขยายเองโดยไม่มีใครตั้งใจ
+ */
+var SCOPE_LABEL_ = { floors: 'ชั้น', cats: 'หมวด', types: 'ชนิด' };
+function dropFromScopes_(kind, id) {
+  getShares_().forEach(function (r) {
+    var list = parseIdList_(r[kind]);
+    if (list.indexOf(id) < 0) return;
+    var next = list.filter(function (x) { return x !== id; });
+    r[kind] = JSON.stringify(next);
+    if (!next.length) { r.active = false; r.note = str_((r.note ? r.note + ' · ' : '') + 'ปิดอัตโนมัติ: ' + SCOPE_LABEL_[kind] + 'ที่จำกัดไว้ถูกลบ', 200); }
+    upsertRow_(SHEET.SHARES, r);
+  });
+  if (kind !== 'floors') return;
+  getUsersRaw_().forEach(function (u) {
+    if (u.role === 'admin') return;
+    var list = parseIdList_(u.floors);
+    if (list.indexOf(id) < 0) return;
+    var next = list.filter(function (x) { return x !== id; });
+    u.floors = JSON.stringify(next);
+    if (!next.length) { u.active = false; u.ver = num_(u.ver, 1) + 1; }   // บัญชีที่จำกัดชั้นเหลือศูนย์ชั้นจะกลายเป็นเห็นทุกชั้น → ปิดไว้ให้ผู้ดูแลกำหนดใหม่
+    upsertRow_(SHEET.USERS, u);
+  });
+}
+
+/** ตรวจรายการรหัสขอบเขตตอนบันทึกลิงก์: ไม่แก้ขอบเขต = คงเดิม · เลือกไว้แต่ไม่มีรหัสไหนมีอยู่จริง = ปฏิเสธ (ไม่ให้กลายเป็น "ทั้งหมด" เงียบๆ) */
+function scopeKeep_(curRaw, wantRaw, valid, label) {
+  var want = parseIdList_(wantRaw), cur = parseIdList_(curRaw);
+  if (cur.length && want.length === cur.length && want.every(function (x) { return cur.indexOf(x) >= 0; })) return want;
+  var keep = want.filter(function (x) { return valid[x]; });
+  if (want.length && !keep.length) throw new Error(label + 'ที่เลือกไว้ไม่มีอยู่แล้ว (อาจถูกลบ) – กรุณาเลือกใหม่ หรือไม่เลือกเลยถ้าต้องการให้เห็นทั้งหมด');
+  return keep;
 }
 
 function listSharesPublic_() {
@@ -451,15 +512,16 @@ function api_saveShare_(s) {
     var row = {
       id: cur ? cur.id : 'sl_' + uid_(), name: str_(s.name, 80) || 'ลิงก์ผู้ชม',
       nonce: (cur && !s.regenerate) ? cur.nonce : 'n' + randHex_(8),
-      floors: JSON.stringify(parseIdList_(s.floors).filter(function (x) { return floorIds[x]; })),
-      cats: JSON.stringify(parseIdList_(s.cats).filter(function (x) { return catIds[x]; })),
-      types: JSON.stringify(parseIdList_(s.types).filter(function (x) { return typeIds[x]; })),
+      floors: JSON.stringify(scopeKeep_(cur && cur.floors, s.floors, floorIds, 'ชั้น')),
+      cats: JSON.stringify(scopeKeep_(cur && cur.cats, s.cats, catIds, 'หมวด')),
+      types: JSON.stringify(scopeKeep_(cur && cur.types, s.types, typeIds, 'ชนิด')),
       details: s.details !== false, summary: !!s.summary, notes: !!s.notes, exportImg: !!s.exportImg,
       expires: exp, active: s.active === undefined ? true : !!s.active,
       createdAt: cur ? cur.createdAt : now_(), createdBy: cur ? cur.createdBy : me.email,
       views: cur ? cur.views : 0, lastViewed: cur ? cur.lastViewed : '', note: str_(s.note, 200)
     };
     upsertRow_(SHEET.SHARES, row);
+    bumpMarkersVer_();   // ขอบเขตการมองเห็นเปลี่ยน → ให้ผู้ชมโหลดจุดใหม่
     log_(me, cur ? 'saveShare' : 'createShare', '', row.id + ' ' + row.name);
     return listSharesPublic_();
   } finally { lock.releaseLock(); }
@@ -470,6 +532,7 @@ function api_deleteShare_(id) {
   var lock = lock_();
   try {
     rewriteTable_(SHEET.SHARES, getShares_().filter(function (r) { return r.id !== id; }));
+    bumpMarkersVer_();
     log_(me, 'deleteShare', '', id);
     return listSharesPublic_();
   } finally { lock.releaseLock(); }

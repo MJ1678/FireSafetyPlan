@@ -3,3 +3,7 @@ node_modules/
 *.log
 .clasp.json
 .env
+
+tests/.fixtures/
+tests/dev.log
+tests/__pycache__/
