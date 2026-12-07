@@ -17,6 +17,9 @@ async def main():
         await pg.route('**/rpc/api_call', spy)
         await pg.goto('http://localhost:8765/'); await _login(pg); await pg.wait_for_timeout(800)
         vp = await pg.evaluate("document.querySelector('meta[name=viewport]').content")
+        import os
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','Code.gs'),encoding='utf8').read()
+        check('1b Code.gs doGet viewport (the one the live page really uses) has no maximum-scale', "addMetaTag('viewport'" in src and 'maximum-scale' not in src)
         check('1 viewport allows pinch zoom (no maximum-scale / user-scalable=no)', 'maximum-scale' not in vp and 'user-scalable' not in vp, vp)
         # --- poll uses the cheap version check
         await pg.evaluate("FP.pollOnce(true)"); calls.clear()

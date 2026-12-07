@@ -73,7 +73,7 @@ function doGet(e) {
   t.footerText = String(cfg.footerText === undefined || cfg.footerText === null ? DEFAULT_CONFIG.footerText : cfg.footerText);   // ใช้กับหน้าล็อกอิน (ยังไม่มี bootstrap)
   var out = t.evaluate()
     .setTitle(cfg.appTitle || 'Fire Safety Plan Manager')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   // ไอคอนเว็บ (favicon) — ถ้าตั้งไม่ได้ให้ข้ามไป ไม่ให้หน้าเว็บล่ม
   try { out.setFaviconUrl(FAVICON_URL_); } catch (e3) { }
